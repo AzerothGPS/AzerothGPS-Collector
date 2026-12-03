@@ -91,7 +91,8 @@ def pack(r: dict) -> str:
 
 
 # The typed records (AzerothGPS 1.4.6's data volunteers, uploads headed AGPSC2): objects (crafting stations,
-# mailboxes, meeting stones, portals...), NPCs worth their own line (rares, bosses...), links (a portal or a dungeon's
+# mailboxes, meeting stones, portals, barber chairs, guild vaults...), NPCs worth their own line (rares, bosses,
+# librarians, barbers...), links (a portal or a dungeon's
 # door, from where to where) and route flips (a route that turned back on a player following it). Packed as the
 # addon's VolunteersComm.lua V.PackTyped and the website's upload page: "!" and the type's letter, then the fields
 # (k a word, n/i a whole number, c a coordinate or height in tenths of a yard, p a precision, l a level, s a name,

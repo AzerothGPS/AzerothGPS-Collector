@@ -5,8 +5,8 @@ sends what your game collected to azerothgps.com by itself, so you don't have to
 
 - **On by default**: installing the app is the opt-in, so "Send my collected data automatically" starts on. Turn it off, or use the pause switch, any time.
 - **What's sent**: each NPC's id, name, title, level, type and how it reacts to you, where and when you saw it, what
-  its windows showed when you opened them (rares and bosses too); crafting stations, mailboxes, meeting stones,
-  portals and where they took you; spots where your route suddenly turned back; and your Report a Problem reports. **Never** your account, character names,
+  its windows showed when you opened them (rares and bosses too); crafting stations, libraries, barbers, guild vaults,
+  mailboxes, meeting stones, portals and where they took you; spots where your route suddenly turned back; and your Report a Problem reports. **Never** your account, character names,
   chat, guild, realm, items or finds. An anonymous install id (random, made on first start) and, only if you type one,
   a name to thank on the website.
 - **Reads only** the collected part of AzerothGPS's saved file (`WTF\Account\<account>\SavedVariables\AzerothGPS.lua`),
