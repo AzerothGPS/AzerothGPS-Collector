@@ -21,6 +21,7 @@ import re
 import subprocess
 import sys
 import time
+import urllib.error
 import urllib.request
 import zipfile
 from pathlib import Path
@@ -52,7 +53,13 @@ def latest(get=_get) -> dict | None:
     """The newest release newer than this app: {version, zip, sums}, or None."""
     if not REPO:
         return None
-    rel = json.loads(get(f"https://api.github.com/repos/{REPO}/releases/latest", 512 * 1024))
+    try:
+        raw = get(f"https://api.github.com/repos/{REPO}/releases/latest", 512 * 1024)
+    except urllib.error.HTTPError as e:
+        if e.code == 404:  # no release published yet: nothing newer than this app
+            return None
+        raise
+    rel = json.loads(raw)
     version = str(rel.get("tag_name") or "").lstrip("v")
     if vtuple(version) <= vtuple(VERSION):
         return None
@@ -142,8 +149,10 @@ def check(config, force: bool = False, get=_get) -> dict:
         return {"state": "recent"}
     try:
         rel = latest(get)
+    except urllib.error.HTTPError as e:
+        return {"state": "failed", "why": f"GitHub answered {e.code}"}
     except (OSError, ValueError) as e:
-        return {"state": "failed", "why": type(e).__name__}
+        return {"state": "failed", "why": "no connection" if isinstance(e, OSError) else type(e).__name__}
     config.update(updateCheckedAt=time.time())
     if not rel:
         return {"state": "current"}

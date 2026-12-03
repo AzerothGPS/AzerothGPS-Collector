@@ -3,7 +3,7 @@
 A small Windows app for players who chose **Collector** in AzerothGPS (Options > General > NPC data volunteer). It
 sends the NPCs your game collected to azerothgps.com by itself, so you don't have to upload them on the website.
 
-- **Opt-in**: "Send my collected NPC data automatically" is off until you turn it on. A pause switch stops it any time.
+- **On by default**: installing the app is the opt-in, so "Send my collected data automatically" starts on. Turn it off, or use the pause switch, any time.
 - **What's sent**: each NPC's id, name, title, level, type and how it reacts to you, where and when you saw it, what
   its windows showed when you opened them, and your Report a Problem reports. **Never** your account, character names,
   chat, guild, realm, items or finds. An anonymous install id (random, made on first start) and, only if you type one,
