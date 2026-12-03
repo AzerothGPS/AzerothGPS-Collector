@@ -1,6 +1,7 @@
 """Settings' "Start the app: When WoW Forever starts": a tiny helper (`--wait-for-wow`) started at sign-in by the Run
-value (startup.py). Every few seconds it reads Windows' process list for WoW Forever's client (game.wow_pid: nothing
-about the game is opened or touched); when the client starts, it starts the app into the tray (a running app stays as
+value (startup.py). Every few seconds it reads Windows' process list for WoW Forever's client (game.wow_pid: by its
+program's folder, the game folder set in the app or else a `_forever_` folder, so retail WoW doesn't count; nothing in
+the game is read or changed); when the client starts, it starts the app into the tray (a running app stays as
 it is: one app per data folder, instance.py), then keeps waiting for the next time. The app stays in the tray when WoW
 ends. The helper ends once the Run value no longer says "When WoW Forever starts" (Off, or When Windows starts).
 
@@ -10,9 +11,11 @@ It stays small: no window, no pywebview, no web server; one helper at a time.
 from __future__ import annotations
 
 import ctypes
+import json
 import os
 import subprocess
 import time
+from pathlib import Path
 
 from . import game, startup
 
@@ -38,6 +41,17 @@ def watch(running, start, wanted, sleep=time.sleep, poll: float = POLL, stop=lam
         was = now
         sleep(poll)
     return started
+
+
+def game_folder(data_dir: str | None = None) -> str | None:
+    """The game folder set in the app (its config.json, read only), or None."""
+    from .config import default_dir  # (small: json and paths)
+    try:
+        path = Path(data_dir) if data_dir else default_dir()
+        g = json.loads((path / "config.json").read_text(encoding="utf-8-sig")).get("game")
+        return g if isinstance(g, str) and g else None
+    except (OSError, ValueError, AttributeError):
+        return None
 
 
 def claim() -> bool:
@@ -67,10 +81,12 @@ def spawn() -> None:
 
 
 def main(argv: list[str]) -> int:
-    extra = []
+    extra, data_dir = [], None
     if "--data-dir" in argv and argv.index("--data-dir") + 1 < len(argv):
-        extra = ["--data-dir", argv[argv.index("--data-dir") + 1]]
+        data_dir = argv[argv.index("--data-dir") + 1]
+        extra = ["--data-dir", data_dir]
     if not claim():
         return 0
-    watch(lambda: game.wow_pid() is not None, lambda: start_app(extra), lambda: startup.mode() == "wow")
+    watch(lambda: game.wow_pid(game_folder(data_dir)) is not None, lambda: start_app(extra),
+          lambda: startup.mode() == "wow")
     return 0

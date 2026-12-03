@@ -233,3 +233,51 @@ def test_settings_saved_with_a_bom_are_still_the_players_settings(tmp_path):
                                           encoding="utf-8-sig")
     config = Config(tmp_path)
     assert config["autoUpload"] is False and config["paused"] is True
+
+
+# ---- only WoW Forever's client counts, not retail's ----
+
+FOREVER = r"C:\Program Files (x86)\World of Warcraft\_forever_\Wow.exe"
+RETAIL = r"C:\Program Files (x86)\World of Warcraft\_retail_\Wow.exe"
+
+
+def test_retail_wow_doesnt_count_as_wow_forever():
+    assert game.is_forever_client(FOREVER)  # (no game folder set: the default install, a _forever_ folder)
+    assert game.is_forever_client(r"D:\Games\World of Warcraft\_FOREVER_\WowB.exe")
+    assert not game.is_forever_client(RETAIL)
+    assert not game.is_forever_client(r"C:\Program Files (x86)\World of Warcraft\_classic_\Wow.exe")
+    assert not game.is_forever_client(None)  # (Windows wouldn't say where it is)
+
+
+def test_with_a_game_folder_set_only_a_client_inside_it_counts():
+    mine = r"E:\WoW\_forever_"
+    assert game.is_forever_client(r"e:\wow\_forever_\Wow.exe", mine)
+    assert game.is_forever_client(r"E:\WoW\_forever_\Wow.exe", mine + "\\")
+    assert not game.is_forever_client(FOREVER, mine)  # (another copy's _forever_)
+    assert not game.is_forever_client(r"E:\WoW\_retail_\Wow.exe", mine)
+
+
+def test_the_helper_counts_a_client_by_its_folder(monkeypatch, tmp_path):
+    from collector import procs
+    monkeypatch.delenv("AGPS_COLLECTOR_FAKE_WOW", raising=False)
+    monkeypatch.delenv("AGPS_COLLECTOR_WOW_EXE", raising=False)
+    monkeypatch.setattr(game.os, "name", "nt")
+    running = {11: RETAIL}
+    monkeypatch.setattr(procs, "find_all", lambda exe: list(running) if exe == "Wow.exe" else [])
+    monkeypatch.setattr(procs, "image_path", lambda pid: running.get(pid))
+    assert game.wow_pid() is None  # (retail only)
+    running[12] = FOREVER
+    assert game.wow_pid() == 12
+    assert game.wow_pid(r"E:\WoW\_forever_") is None  # (the app is set to another copy)
+    import json
+    (tmp_path / "config.json").write_text(json.dumps({"game": r"E:\WoW\_forever_"}), encoding="utf-8")
+    assert waiter.game_folder(str(tmp_path)) == r"E:\WoW\_forever_"
+    assert waiter.game_folder(str(tmp_path / "none")) is None
+
+
+@windows_only
+def test_a_process_path_comes_from_windows_without_admin():
+    from collector import procs
+    me = procs.image_path(os.getpid())
+    assert me and Path(me).name.lower() == Path(sys.executable).name.lower()
+    assert procs.find_all(Path(me).name)

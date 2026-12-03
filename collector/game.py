@@ -9,7 +9,7 @@ from __future__ import annotations
 import os
 import re
 from dataclasses import dataclass, field
-from pathlib import Path
+from pathlib import Path, PureWindowsPath
 
 GAME_EXE = "Wow.exe"  # WoW Forever's client (in _forever_)
 GAME_EXES = (GAME_EXE, "WowB.exe")  # (and the beta client's, where a tester has it)
@@ -85,9 +85,10 @@ def find_game_dirs() -> list[Path]:
     return out
 
 
-def wow_pid() -> int | None:
-    """WoW Forever's client's process id while it runs, else None (the process list read from Windows; nothing about
-    the process itself touched). A new id means WoW was restarted: it has loaded the addon folders there are now."""
+def wow_pid(game_dir: str | Path | None = None) -> int | None:
+    """WoW Forever's client's process id while it runs, else None: the process list read from Windows, and each
+    client's program path (is_forever_client: retail's isn't counted); nothing in the process is read or changed.
+    `game_dir`: the game folder set in the app, if any. A new id means WoW was restarted."""
     if os.environ.get("AGPS_COLLECTOR_FAKE_WOW") is not None:  # (tests and previews)
         if os.environ["AGPS_COLLECTOR_FAKE_WOW"] != "1":
             return None
@@ -96,15 +97,28 @@ def wow_pid() -> int | None:
         return None
     from . import procs
     for exe in game_exes():
-        pid = procs.find(exe)
-        if pid is not None:
-            return pid
+        for pid in procs.find_all(exe):
+            if is_forever_client(procs.image_path(pid), game_dir):
+                return pid
     return None
 
 
-def wow_running() -> bool:
+def is_forever_client(exe_path: str | None, game_dir: str | Path | None = None) -> bool:
+    """Whether a running client is WoW Forever's, by where its program is: inside the game folder set in the app, or
+    (none set) in a `_forever_` folder, as in the default install. Retail's and Classic's clients share its file name
+    but live in their own folders (`_retail_`, `_classic_`), so they never count. A path Windows won't give: not counted."""
+    if not exe_path:
+        return False
+    folder = [p.lower() for p in PureWindowsPath(exe_path).parent.parts]
+    if game_dir:
+        root = [p.lower() for p in PureWindowsPath(str(game_dir).rstrip("\\/")).parts]
+        return folder[:len(root)] == root
+    return PRODUCT_FOLDER in folder
+
+
+def wow_running(game_dir: str | Path | None = None) -> bool:
     """Whether WoW Forever's client is running."""
-    return wow_pid() is not None
+    return wow_pid(game_dir) is not None
 
 
 @dataclass

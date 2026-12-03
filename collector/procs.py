@@ -64,7 +64,7 @@ def _ntdll():
     return _nt
 
 
-def _find_listed(want: str) -> int | None | bool:
+def _find_listed(want: str) -> list[int] | bool:
     """From the one-call list; False when Windows wouldn't give it."""
     global _buf
     nt = _ntdll()
@@ -79,40 +79,73 @@ def _find_listed(want: str) -> int | None | bool:
             continue
         if st < 0:
             return False
-        off = 0
+        off, found = 0, []
         while True:
             e = SYSTEM_PROCESS_INFO.from_buffer(buf, off)
             n = e.ImageName
             if n.Length == len(want) * 2 and n.Buffer and ctypes.wstring_at(n.Buffer, n.Length // 2).lower() == want:
-                return int(e.UniqueProcessId)
+                found.append(int(e.UniqueProcessId))
             if not e.NextEntryOffset:
-                return None
+                return found
             off += e.NextEntryOffset
     return False
 
 
-def _find_snapshot(want: str) -> int | None:
+def _find_snapshot(want: str) -> list[int]:
     k = _kernel32()
     snap = k.CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0)
     if not snap or snap == INVALID:
-        return None
+        return []
+    found = []
     try:
         e = PROCESSENTRY32W()
         e.dwSize = ctypes.sizeof(PROCESSENTRY32W)
         ok = k.Process32FirstW(snap, ctypes.byref(e))
         while ok:
             if e.szExeFile.lower() == want:
-                return int(e.th32ProcessID)
+                found.append(int(e.th32ProcessID))
             ok = k.Process32NextW(snap, ctypes.byref(e))
-        return None
+        return found
     finally:
         k.CloseHandle(snap)
 
 
-def find(exe: str) -> int | None:
-    """The id of a running process with this file name (any case), or None."""
+def find_all(exe: str) -> list[int]:
+    """The ids of every running process with this file name (any case)."""
     if os.name != "nt":
-        return None
+        return []
     want = exe.lower()
     got = _find_listed(want)
     return _find_snapshot(want) if got is False else got
+
+
+def find(exe: str) -> int | None:
+    """The id of a running process with this file name (any case), or None."""
+    got = find_all(exe)
+    return got[0] if got else None
+
+
+PROCESS_QUERY_LIMITED_INFORMATION = 0x1000
+
+
+def image_path(pid: int) -> str | None:
+    """The full path of a process's program file (asked with the least access there is: the player's own processes,
+    no admin; nothing in the process is read or changed). None when Windows won't say."""
+    if os.name != "nt":
+        return None
+    k = _kernel32()
+    if not getattr(k, "_agps_path", False):
+        k.OpenProcess.restype = ctypes.c_void_p
+        k.OpenProcess.argtypes = [wintypes.DWORD, wintypes.BOOL, wintypes.DWORD]
+        k.QueryFullProcessImageNameW.argtypes = [ctypes.c_void_p, wintypes.DWORD, wintypes.LPWSTR,
+                                                 ctypes.POINTER(wintypes.DWORD)]
+        k._agps_path = True
+    h = k.OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, False, pid)
+    if not h:
+        return None
+    try:
+        buf = ctypes.create_unicode_buffer(1024)
+        size = wintypes.DWORD(len(buf))
+        return buf.value if k.QueryFullProcessImageNameW(h, 0, buf, ctypes.byref(size)) else None
+    finally:
+        k.CloseHandle(h)
