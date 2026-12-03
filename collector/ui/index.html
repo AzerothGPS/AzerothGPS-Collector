@@ -46,6 +46,10 @@
         <div class="tile"><div class="n" id="c-npcs">0</div><div class="l">NPCs found</div></div>
         <div class="tile"><div class="n" id="c-guards">0</div><div class="l">Guards</div></div>
         <div class="tile"><div class="n" id="c-objects">0</div><div class="l">Objects</div></div>
+        <div class="tile"><div class="n" id="c-portals">0</div><div class="l">Portals</div></div>
+        <div class="tile"><div class="n" id="c-bosses">0</div><div class="l">Bosses</div></div>
+        <div class="tile"><div class="n" id="c-rares">0</div><div class="l">Rares</div></div>
+        <div class="tile"><div class="n" id="c-flips">0</div><div class="l">Route flips</div></div>
         <div class="tile"><div class="n" id="c-reports">0</div><div class="l">Reports</div></div>
         <div class="tile"><div class="n" id="c-sent">0</div><div class="l">Records sent</div></div>
         <div class="tile"><div class="n" id="c-pending">0</div><div class="l">Waiting to send</div></div>
@@ -71,7 +75,7 @@
       <div class="panel">
         <label class="check"><input type="checkbox" id="auto"> Send my collected data automatically</label>
         <label class="check"><input type="checkbox" id="pause"> Pause sending</label>
-        <p class="dim">What's sent: each NPC's id, name, title, level, type and how it reacts to you, where and when you saw it, what its windows showed when you opened them, and your Report a Problem reports. Never your account, character names, chat, guild, realm, items or finds. The app reads only the collected part of AzerothGPS's saved file and never changes anything in your game folder.</p>
+        <p class="dim">What's sent: each NPC's id, name, title, level, type and how it reacts to you, where and when you saw it, what its windows showed when you opened them (rares and bosses too); crafting stations, mailboxes, meeting stones, portals and where they took you; spots where your route suddenly turned back; and your Report a Problem reports. Never your account, character names, chat, guild, realm, items or finds. The app reads only the collected part of AzerothGPS's saved file and never changes anything in your game folder.</p>
         <div class="row"><button class="btn gold" id="send-now">Send Now</button> <span id="send-note" class="dim"></span></div>
         <div class="field"><label for="credit">Name to thank on the website (optional)</label>
           <input type="text" id="credit" maxlength="24"> <button class="btn small" id="credit-save">Save</button></div>
@@ -112,7 +116,7 @@
     <!-- About -->
     <section class="page" id="page-about">
       <h1>About</h1>
-      <p class="lead">AzerothGPS Collector sends the NPC data your game collected to azerothgps.com, so you don't have to upload it on the website.</p>
+      <p class="lead">AzerothGPS Collector sends the data your game collected to azerothgps.com, so you don't have to upload it on the website.</p>
       <div class="panel">
         <h3>AzerothGPS Collector <span class="dim" id="about-version"></span></h3>
         <p class="dim">Sending is on by default: installing the app is the opt-in. Turn off "Send my collected data automatically" or use the pause switch to stop it any time.</p>

@@ -1,8 +1,8 @@
-"""What the player collected, and sending it (AzerothGPS 1.4.6's NPC data volunteers; AzerothGPS docs/volunteers.md
+"""What the player collected, and sending it (AzerothGPS 1.4.6's data volunteers; AzerothGPS docs/volunteers.md
 section 9).
 
 Read: the account's SavedVariables\\AzerothGPS.lua, only its AzerothGPS_Collected (the records, the NPCs' own fields,
-the objects, the Report a Problem reports), never while WoW may be writing it (the file unchanged for STEADY seconds).
+the objects, the rares and bosses, the portal links, the route flips, the Report a Problem reports), never while WoW may be writing it (the file unchanged for STEADY seconds).
 Sent: the records packed exactly as the addon packs a hand-off and as the website's upload page does, with the reports,
 to azerothgps.com/api/collect, in batches of at most BATCH records; what was sent is remembered by each record's
 key, last-seen time and count, so only new or changed records go again. A failed upload waits RETRY_AFTER seconds,
@@ -24,6 +24,7 @@ from . import VERSION, luaparse
 
 API = os.environ.get("AGPS_COLLECTOR_API") or "https://azerothgps.com"
 HEADER = "AGPSC1\n"
+HEADER2 = "AGPSC2\n"  # (NPC records and the typed ones: TYPES)
 BATCH = 400
 STEADY = 10
 RETRY_AFTER = 60
@@ -89,6 +90,64 @@ def pack(r: dict) -> str:
     return ",".join(f) + ("," + "+".join(tags) if tags else "")
 
 
+# The typed records (AzerothGPS 1.4.6's data volunteers, uploads headed AGPSC2): objects (crafting stations,
+# mailboxes, meeting stones, portals...), NPCs worth their own line (rares, bosses...), links (a portal or a dungeon's
+# door, from where to where) and route flips (a route that turned back on a player following it). Packed as the
+# addon's VolunteersComm.lua V.PackTyped and the website's upload page: "!" and the type's letter, then the fields
+# (k a word, n/i a whole number, c a coordinate or height in tenths of a yard, p a precision, l a level, s a name,
+# g a route's first legs), then the tags.
+TYPES = {
+    "o": ("objects", "kind:k oid:n cont:i x:c y:c z:c prec:p map:n first:n last:n n:n name:s sub:s"),
+    "u": ("notable", "kind:k id:n cont:i x:c y:c z:c prec:p map:n level:l cls:k ex:n first:n last:n n:n name:s sub:s"),
+    "l": ("links", "kind:k c1:i x1:c y1:c z1:c m1:n c2:i x2:c y2:c z2:c m2:n first:n last:n n:n name:s"),
+    "f": ("flips", "cont:i x:c y:c z:c map:n zb:c za:c dc:i dx:c dy:c dz:c why:k first:n last:n n:n legs:g sub:s"),
+}
+
+
+# (the fields a record can't be sent without: an older addon's mailbox, kept before these, has no precision or name)
+REQUIRED = {"o": ("kind", "cont", "prec", "first", "last", "n", "name"),
+            "u": ("kind", "id", "cont", "prec", "first", "last", "n", "name"),
+            "l": ("kind", "c1", "c2", "first", "last", "n"), "f": ("cont", "x", "y", "why", "first", "last", "n")}
+
+
+def _enc(kind: str, v) -> str:
+    if v is None:
+        return ""
+    if kind == "k":
+        return "".join(ch for ch in str(v).lower() if "a" <= ch <= "z")[:12]
+    if kind == "s":
+        return "".join(" " if ch in ";,\t|" else ch for ch in str(v))[:64]
+    if kind == "g":
+        return "".join(ch for ch in str(v) if ch.isdigit() or "a" <= ch <= "z" or ch in ":/-")[:160]
+    if not isinstance(v, (int, float)) or isinstance(v, bool):
+        return ""
+    return to36(v * 10) if kind == "c" else to36(v)
+
+
+def _tags(r: dict) -> list[str]:
+    return [t for t in (list(r["tags"].values()) if isinstance(r.get("tags"), dict) else r.get("tags") or [])
+            if isinstance(t, str) and t.isalnum() and t == t.lower() and len(t) <= 8][:8]
+
+
+def pack_typed(t: str, r: dict) -> str:
+    """One typed record as the addon's V.PackTyped writes it."""
+    f = ["!" + t] + [_enc(fd.split(":")[1], r.get(fd.split(":")[0])) for fd in TYPES[t][1].split()]
+    tags = _tags(r)
+    return ",".join(f) + ("," + "+".join(tags) if tags else "")
+
+
+def typed_rows(collected: dict) -> list[tuple[str, str, dict]]:
+    """(type, key, record) for every typed record kept."""
+    out = []
+    for t, (tbl, _) in TYPES.items():
+        rows = collected.get(tbl)
+        items = rows.items() if isinstance(rows, dict) else enumerate(rows or [])
+        for k, r in items:
+            if isinstance(r, dict) and all(r.get(f) is not None for f in REQUIRED[t]):
+                out.append((t, str(k), r))
+    return out
+
+
 def valid(r: dict) -> bool:
     return all(isinstance(r.get(k), (int, float)) for k in ("id", "cont", "x", "y")) and bool(r.get("name"))
 
@@ -125,6 +184,8 @@ class Sender:
         """The records and reports not sent yet."""
         recs = [r for r in _rows(collected.get("records")) if valid(r)
                 and self.state["records"].get(sent_key(r)) != sent_mark(r)]
+        recs += [dict(r, _t=t, _k=k) for t, k, r in typed_rows(collected)
+                 if self.state["records"].get(f"{t}:{k}") != sent_mark(r)]
         done = set(self.state["reports"])
         reps = [r for r in _rows(collected.get("reports")) if r.get("kind") and self._report_key(r) not in done]
         return recs, reps
@@ -142,7 +203,9 @@ class Sender:
         if not recs and not reps:
             return None
         recs, reps = recs[:BATCH], reps[:20]
-        body = {"data": HEADER + ";".join(pack(r) for r in recs), "credit": credit or "", "install": install,
+        head = HEADER2 if any("_t" in r for r in recs) else HEADER
+        packed = ";".join(pack_typed(r["_t"], r) if "_t" in r else pack(r) for r in recs)
+        body = {"data": head + packed, "credit": credit or "", "install": install,
                 "reports": [{"kind": r["kind"], "text": str(r.get("text") or "")[:200],
                              "debug": str(r.get("debug") or "")[:6000], "version": str(r.get("version") or "")[:20],
                              "at": int(r["at"]) if isinstance(r.get("at"), (int, float)) else None} for r in reps]}
@@ -156,7 +219,7 @@ class Sender:
         else:
             self.retry_at, self.backoff = 0.0, RETRY_AFTER
             for r in recs:
-                self.state["records"][sent_key(r)] = sent_mark(r)
+                self.state["records"][f"{r['_t']}:{r['_k']}" if "_t" in r else sent_key(r)] = sent_mark(r)
             self.state["reports"] += [self._report_key(r) for r in reps]
             entry = {"at": now, "ok": True, "id": res.get("id"), "records": len(recs), "reports": len(reps)}
         self.state["log"] = (self.state["log"] + [entry])[-200:]
@@ -199,10 +262,16 @@ def overview(collected: dict, sender: Sender) -> dict:
     npcs = {r["id"] for r in recs}
     guards = {r["id"] for r in recs if isinstance(r.get("react"), (int, float)) and r["react"] <= 2}
     objects = _rows(collected.get("objects"))
+    notable = _rows(collected.get("notable"))
+    links = _rows(collected.get("links"))
     reports = _rows(collected.get("reports"))
     ups = [e for e in sender.state["log"] if e.get("ok")]
     pend_r, pend_p = sender.pending(collected)
     return {"npcs": len(npcs), "records": len(recs), "guards": len(guards), "objects": len(objects),
+            "portals": sum(1 for o in objects if o.get("kind") == "portal") + len(links),
+            "bosses": len({r.get("id") for r in notable if r.get("kind") in ("boss", "kill")}),
+            "rares": len({r.get("id") for r in notable if r.get("kind") in ("rare", "rareelite")}),
+            "flips": len(_rows(collected.get("flips"))),
             "reports": len(reports), "uploads": len(ups), "sentRecords": sum(e.get("records", 0) for e in ups),
             "pendingRecords": len(pend_r), "pendingReports": len(pend_p),
             "lastUpload": max((e["at"] for e in ups), default=None)}

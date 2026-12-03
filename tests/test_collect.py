@@ -99,3 +99,55 @@ def test_an_update_must_match_its_checksum(tmp_path, monkeypatch):
 def test_updates_come_from_the_public_repo():
     assert U.DEFAULT_REPO == "AzerothGPS/AzerothGPS-Collector"
     assert U.ASSET.match("AzerothGPS-Collector-0.1.0.zip")  # (the name the release workflow gives the zip)
+
+
+TYPED_SAVED = '''AzerothGPS_Collected = {
+["records"] = {},
+["objects"] = {
+["anvil:0:112:14"] = { ["t"] = "o", ["kind"] = "anvil", ["oid"] = 1685, ["cont"] = 0, ["x"] = 2254.0, ["y"] = 293.0,
+  ["z"] = 40.5, ["prec"] = 60, ["map"] = 1420, ["first"] = 1764600000, ["last"] = 1764600100, ["n"] = 2,
+  ["name"] = "Anvil", ["sub"] = "Brill" },
+["mailbox:0:1:1"] = { ["kind"] = "mailbox", ["cont"] = 0, ["x"] = 30.0, ["y"] = 40.0, ["first"] = 1, ["last"] = 1, ["n"] = 1 },
+},
+["notable"] = {
+["rare:61:0:-496:6"] = { ["kind"] = "rare", ["id"] = 61, ["cont"] = 0, ["x"] = -9900.5, ["y"] = 120.0, ["prec"] = 40,
+  ["level"] = -1, ["cls"] = "rare", ["first"] = 1764600000, ["last"] = 1764600000, ["n"] = 1, ["name"] = "Thuros Lightfingers" },
+["kill:1144:0:1:1"] = { ["kind"] = "kill", ["id"] = 1144, ["cont"] = 0, ["prec"] = 60, ["first"] = 1, ["last"] = 1, ["n"] = 1,
+  ["name"] = "Hogger" },
+},
+["links"] = {
+["portal:0:-450:43:1:483:125"] = { ["kind"] = "portal", ["c1"] = 0, ["x1"] = -8990.0, ["y1"] = 860.0, ["c2"] = 1,
+  ["x2"] = 9660.0, ["y2"] = 2510.0, ["z2"] = 1330.2, ["m2"] = 89, ["first"] = 1, ["last"] = 1, ["n"] = 1,
+  ["name"] = "Portal to Darnassus" },
+},
+["flips"] = {
+["0:221:29"] = { ["cont"] = 0, ["x"] = 2210.0, ["y"] = 293.0, ["map"] = 1420, ["zb"] = 20.3, ["za"] = 40.0, ["dc"] = 0,
+  ["dx"] = 2500.0, ["dy"] = 293.0, ["dz"] = 30.0, ["why"] = "r", ["first"] = 1764600000, ["last"] = 1764600000,
+  ["n"] = 1, ["legs"] = "1pg:85a:5k/1n6:85a:5l", ["sub"] = "Brill", ["tags"] = { "abc123" } },
+},
+}
+'''
+
+
+def test_objects_rares_portals_and_route_flips_are_packed_as_the_addon_does_and_counted(tmp_path):
+    # (AzerothGPS 1.4.6's data volunteers: typed records, uploads headed AGPSC2; the same text as the addon's
+    # V.PackTyped and the website's page give, so the website takes them)
+    path = tmp_path / "AzerothGPS.lua"
+    path.write_text(TYPED_SAVED, encoding="utf-8")
+    got = C.read(path)
+    s = C.Sender(tmp_path / "app")
+    sent = []
+    ok = lambda p, body: sent.append(body) or {"ok": True, "id": "b" * 32}  # noqa: E731
+    e = s.upload(got, "", "0123456789abcdef", now=100, post=ok)
+    assert e["ok"] and e["records"] == 5  # (the old mailbox with no precision or name waits)
+    data = sent[0]["data"]
+    assert data.startswith(C.HEADER2)
+    items = set(data[len(C.HEADER2):].split(";"))
+    assert "!o,anvil,1at,0,he4,29e,b9,1o,13g,t6li2o,t6li5g,2,Anvil,Brill" in items
+    assert "!u,rare,1p,0,-24e5,xc,,14,,-1,rare,,t6li2o,t6li2o,1,Thuros Lightfingers," in items
+    assert "!l,portal,0,-1xd8,6mw,,,1,22jc,jd8,a9i,2h,1,1,1,Portal to Darnassus" in items
+    assert "!f,0,h1w,29e,,13g,5n,b4,0,jag,29e,8c,r,t6li2o,t6li2o,1,1pg:85a:5k/1n6:85a:5l,Brill,abc123" in items
+    assert s.upload(got, "", "x", now=101, post=ok) is None  # (nothing new)
+    ov = C.overview(got, s)
+    assert (ov["objects"], ov["portals"], ov["bosses"], ov["rares"], ov["flips"]) == (2, 1, 1, 1, 1)
+    assert ov["pendingRecords"] == 0

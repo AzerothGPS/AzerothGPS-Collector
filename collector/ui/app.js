@@ -25,6 +25,10 @@
     $("c-npcs").textContent = o.npcs || 0;
     $("c-guards").textContent = o.guards || 0;
     $("c-objects").textContent = o.objects || 0;
+    $("c-portals").textContent = o.portals || 0;
+    $("c-bosses").textContent = o.bosses || 0;
+    $("c-rares").textContent = o.rares || 0;
+    $("c-flips").textContent = o.flips || 0;
     $("c-reports").textContent = o.reports || 0;
     $("c-sent").textContent = o.sentRecords || 0;
     $("c-pending").textContent = (o.pendingRecords || 0) + (o.pendingReports ? " + " + o.pendingReports + " reports" : "");
