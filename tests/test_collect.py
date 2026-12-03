@@ -151,3 +151,36 @@ def test_objects_rares_portals_and_route_flips_are_packed_as_the_addon_does_and_
     ov = C.overview(got, s)
     assert (ov["objects"], ov["portals"], ov["bosses"], ov["rares"], ov["flips"]) == (2, 1, 1, 1, 1)
     assert ov["pendingRecords"] == 0
+
+
+SPOTS_SAVED = '''AzerothGPS_Collected = {
+["records"] = {
+["275164:0:-1:3:-1"] = { ["t"] = "n", ["id"] = 275164, ["cont"] = 0, ["x"] = -10.0, ["y"] = 70.5, ["z"] = 640.5,
+  ["zsrc"] = "floor", ["io"] = "in", ["prec"] = 5, ["map"] = 125, ["react"] = 2, ["level"] = -1, ["first"] = 1764600000,
+  ["last"] = 1764600100, ["n"] = 3, ["name"] = "Arcane Sentry", ["zone"] = "Dalaran", ["sub"] = "Krasus' Landing",
+  ["pvp"] = true, ["cls"] = "elite", ["rings"] = 12 },
+["1257:0:1:1:30"] = { ["id"] = 1257, ["name"] = "Keldric", ["cont"] = 0, ["x"] = 30.0, ["y"] = 40.0, ["prec"] = 10,
+  ["react"] = 5, ["level"] = 30, ["first"] = 1, ["last"] = 2, ["n"] = 1 },
+},
+}
+'''
+
+
+def test_npc_sightings_with_their_place_are_packed_typed_as_the_addon_does(tmp_path):
+    # (AzerothGPS 1.4.6's spots: the map id, zone, subzone, the floor height and its source, indoors; "!n", the same
+    # text as the addon's V.PackTyped and the website's page; an older addon's plain record as before)
+    path = tmp_path / "AzerothGPS.lua"
+    path.write_text(SPOTS_SAVED, encoding="utf-8")
+    got = C.read(path)
+    s = C.Sender(tmp_path / "app")
+    sent = []
+    ok = lambda p, body: sent.append(body) or {"ok": True, "id": "c" * 32}  # noqa: E731
+    e = s.upload(got, "", "0123456789abcdef", now=100, post=ok)
+    assert e["ok"] and e["records"] == 2
+    data = sent[0]["data"]
+    assert data.startswith(C.HEADER2)
+    items = set(data[len(C.HEADER2):].split(";"))
+    assert "!n,5wbg,0,-2s,jl,4xx,floor,in,5,3h,2,-1,t6li2o,t6li5g,3,Arcane Sentry,Dalaran,Krasus' Landing" in items
+    assert "yx,0,8c,b4,,a,5,u,1,2,1,Keldric" in items
+    assert s.upload(got, "", "x", now=101, post=ok) is None  # (nothing new)
+    assert C.overview(got, s)["npcs"] == 2

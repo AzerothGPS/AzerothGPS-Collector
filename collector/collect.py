@@ -104,6 +104,12 @@ TYPES = {
 }
 
 
+# An NPC's sighting with its place (AzerothGPS 1.4.6's spots, "!n"): kept in `records` beside an older addon's plain
+# ones (its `t` "n"); the game's map id, zone and subzone, AzerothGPS's own floor height and its source (floor, grid,
+# ground), indoors or out ("in"/"out"). Packed typed; a plain record as before (pack).
+SIGHTING = "id:n cont:i x:c y:c z:c zsrc:k io:k prec:p map:n react:n level:l first:n last:n n:n name:s zone:s sub:s"
+
+
 # (the fields a record can't be sent without: an older addon's mailbox, kept before these, has no precision or name)
 REQUIRED = {"o": ("kind", "cont", "prec", "first", "last", "n", "name"),
             "u": ("kind", "id", "cont", "prec", "first", "last", "n", "name"),
@@ -131,7 +137,8 @@ def _tags(r: dict) -> list[str]:
 
 def pack_typed(t: str, r: dict) -> str:
     """One typed record as the addon's V.PackTyped writes it."""
-    f = ["!" + t] + [_enc(fd.split(":")[1], r.get(fd.split(":")[0])) for fd in TYPES[t][1].split()]
+    spec = SIGHTING if t == "n" else TYPES[t][1]
+    f = ["!" + t] + [_enc(fd.split(":")[1], r.get(fd.split(":")[0])) for fd in spec.split()]
     tags = _tags(r)
     return ",".join(f) + ("," + "+".join(tags) if tags else "")
 
@@ -203,10 +210,11 @@ class Sender:
         if not recs and not reps:
             return None
         recs, reps = recs[:BATCH], reps[:20]
-        head = HEADER2 if any("_t" in r for r in recs) else HEADER
-        packed = ";".join(pack_typed(r["_t"], r) if "_t" in r else pack(r) for r in recs)
+        head = HEADER2 if any("_t" in r or r.get("t") == "n" for r in recs) else HEADER
+        packed = ";".join(pack_typed(r["_t"], r) if "_t" in r else pack_typed("n", r) if r.get("t") == "n" else pack(r)
+                          for r in recs)
         body = {"data": head + packed, "credit": credit or "", "install": install,
-                "reports": [{"kind": r["kind"], "text": str(r.get("text") or "")[:200],
+                "reports": [{"kind": r["kind"], "text": str(r.get("text") or "")[:500],
                              "debug": str(r.get("debug") or "")[:6000], "version": str(r.get("version") or "")[:20],
                              "at": int(r["at"]) if isinstance(r.get("at"), (int, float)) else None} for r in reps]}
         try:
