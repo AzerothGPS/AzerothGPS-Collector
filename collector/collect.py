@@ -12,6 +12,7 @@ about the player: no account or character names, the anonymous install id and an
 
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import time
@@ -173,17 +174,23 @@ class Sender:
 
 
 def http_post(path: str, body: dict) -> dict:
-    req = urllib.request.Request(API + path, data=json.dumps(body).encode("utf-8"), method="POST",
+    data = json.dumps(body).encode("utf-8")
+    # The site's /api/* goes through CloudFront to a signed function URL: a POST must carry its body's SHA-256.
+    req = urllib.request.Request(API + path, data=data, method="POST",
                                  headers={"Content-Type": "application/json",
+                                          "x-amz-content-sha256": hashlib.sha256(data).hexdigest(),
                                           "User-Agent": f"AzerothGPS-Collector/{VERSION}"})
     try:
         with urllib.request.urlopen(req, timeout=TIMEOUT) as r:
             return json.loads(r.read(64 * 1024) or b"{}")
     except urllib.error.HTTPError as e:
         try:
-            return json.loads(e.read(64 * 1024) or b"{}")
+            res = json.loads(e.read(64 * 1024) or b"{}")
         except ValueError:
-            return {"ok": False, "code": f"http {e.code}"}
+            res = {}
+        if not isinstance(res, dict) or "code" not in res:
+            res = {"ok": False, "code": f"http {e.code}"}
+        return res
 
 
 def overview(collected: dict, sender: Sender) -> dict:
