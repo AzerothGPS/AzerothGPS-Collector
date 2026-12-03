@@ -77,15 +77,31 @@ def _enable_title_bar_regions() -> bool:
 class Hooks:
     """What the rest of the app may do to the window, from any thread."""
 
-    def __init__(self, show, quit, visible):
-        self.show, self.quit, self.visible = show, quit, visible
+    def __init__(self, show, quit, visible, has_tray=lambda: False):
+        self.show, self.quit, self.visible, self.has_tray = show, quit, visible, has_tray
 
 
-def run(url: str, config: Config, hidden: bool = False, on_ready=None, should_quit=None) -> bool:
+def to_tray(close_to_tray: bool, quitting: bool, ending: bool) -> bool:
+    """Whether the window's X (or Alt+F4, the taskbar's Close) hides it to the tray rather than ending the app: always,
+    unless the tray's Quit asked, Windows is signing out, or the player turned "Close to the system tray" off. Nothing
+    else counts: not an update waiting (it's used at the next start), not a failed save or a tray icon not made yet."""
+    return bool(close_to_tray) and not quitting and not ending
+
+
+def guarded(what: str, fn, problem) -> bool:
+    """fn() run so that a failure is written down (problem(what)) and never ends the app. True when it ran."""
+    try:
+        fn()
+        return True
+    except Exception:  # noqa: BLE001 - a detail of the window never ends collecting
+        problem(what)
+        return False
+
+
+def run(url: str, config: Config, hidden: bool = False, on_ready=None) -> bool:
     """The app in its own window, and its tray icon, until the tray's Quit (or Windows signing out; or the window's X
-    with "Close to the system tray" off; or `should_quit()` saying so as it closes). `hidden`: start in the tray only.
-    `on_ready(Hooks)`: showing it, quitting, whether it's shown, from any thread (a second start brings this one up; an
-    app started with WoW ends after it). False when pywebview isn't installed or can't open a window."""
+    with "Close to the system tray" off: `to_tray`). `hidden`: start in the tray only (the icon is made then too).
+    `on_ready(Hooks)`: showing it, quitting, whether it's shown, from any thread (a second start brings this one up). False when pywebview isn't installed or can't open a window."""
     try:
         import webview  # type: ignore
     except ImportError:
@@ -104,6 +120,14 @@ def run(url: str, config: Config, hidden: bool = False, on_ready=None, should_qu
                                 min_size=(MIN_W, MIN_H), background_color=BACKGROUND, frameless=frameless,
                                 easy_drag=False, js_api=controls, maximized=state["maximized"], hidden=hidden)
     tray: dict = {}  # (the icon, once made)
+
+    def problem(what: str) -> None:  # (written down where the player's settings are: window.log)
+        import traceback
+        try:
+            with open(Path(config.folder) / "window.log", "a", encoding="utf-8") as f:
+                f.write(f"{what}:\n{traceback.format_exc()}\n")
+        except OSError:
+            pass
     quitting = {"on": False}
 
     # (handlers take *args: the size or place comes last, whatever else pywebview passes first. The normal size and
@@ -141,18 +165,31 @@ def run(url: str, config: Config, hidden: bool = False, on_ready=None, should_qu
         quitting["on"] = True
         win.destroy()
 
+    def make_tray():  # (on the window's thread; once)
+        if "icon" not in tray:
+            tray["icon"] = winframe.Tray(ICON, show_now, quit_app)
+
     def closing(*a):  # (on the window's thread: False keeps it open)
-        save()
-        icon = tray.get("icon")
-        if icon and config["closeToTray"] and not quitting["on"] and not winframe.ENDING.is_set()                 and not (should_quit and should_quit()):
-            win.native.Hide()
-            if not config["trayNoted"]:
-                icon.note(APP_NAME + " is still running",
-                          "It's in the tray, by the clock, so it keeps sending what you collect. Right-click the icon to quit.")
-                config.update(trayNoted=True)
+        guarded("saving the window's place", save, problem)
+        if to_tray(config["closeToTray"], quitting["on"], winframe.ENDING.is_set()):
+            if "icon" not in tray:  # (not made yet, or it failed: try again now, it's the way back)
+                guarded("the tray icon", make_tray, problem)
+            if "icon" in tray:
+                win.native.Hide()
+                if not config["trayNoted"]:
+                    def note():
+                        tray["icon"].note(APP_NAME + " is still running", "It's in the tray, by the clock, so it keeps "
+                                          "sending what you collect. Right-click the icon to quit.")
+                        config.update(trayNoted=True)
+                    guarded("the tray note", note, problem)
+                return False
+            def minimize():  # (no tray to go to: minimized to the taskbar, still running)
+                from System.Windows.Forms import FormWindowState  # type: ignore
+                win.native.WindowState = FormWindowState.Minimized
+            guarded("minimizing", minimize, problem)
             return False
-        if icon:
-            icon.remove()
+        if "icon" in tray:
+            guarded("removing the tray icon", tray["icon"].remove, problem)
             tray.clear()
         return True
 
@@ -163,16 +200,23 @@ def run(url: str, config: Config, hidden: bool = False, on_ready=None, should_qu
         form = win.native
 
         def setup():
-            if frameless:
-                controls._frame = winframe.Frame(form, (g["width"], g["height"]))
-            if "icon" not in tray:
-                tray["icon"] = winframe.Tray(ICON, show_now, quit_app)
+            if frameless and controls._frame is None:
+                guarded("the window's frame", lambda: setattr(controls, "_frame",
+                                                              winframe.Frame(form, (g["width"], g["height"]))), problem)
+            guarded("the tray icon", make_tray, problem)
         form.Invoke(Action(setup))
+
+    def loaded(*a):  # (a window started hidden, in the tray, is never shown: its icon is made once the page loads)
+        if os.name != "nt" or win.native is None or "icon" in tray:
+            return
+        from System import Action  # type: ignore
+        win.native.Invoke(Action(lambda: guarded("the tray icon", make_tray, problem)))
 
     win.events.resized += resized
     win.events.moved += moved
     win.events.closing += closing
     win.events.shown += shown
+    win.events.loaded += loaded
     def quit_any():  # (from any thread)
         if win.native is not None:
             from System import Action  # type: ignore
@@ -185,7 +229,7 @@ def run(url: str, config: Config, hidden: bool = False, on_ready=None, should_qu
         return win.native is not None
 
     if on_ready:
-        on_ready(Hooks(show, quit_any, visible))
+        on_ready(Hooks(show, quit_any, visible, lambda: "icon" in tray))
     try:
         webview.start(private_mode=True, icon=str(ICON))  # (sizes and places in logical pixels)
     except Exception as e:  # (pythonnet or WebView2 missing, say: the Edge window instead)

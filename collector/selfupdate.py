@@ -42,6 +42,11 @@ ASSET = re.compile(r"^AzerothGPS[-_ ]Collector[-_ ]v?(\d+(?:\.\d+)*)\.zip$", re.
 SETUP = re.compile(r"^AzerothGPS[-_ ]Collector[-_ ]Setup[-_ ]v?(\d+(?:\.\d+)*)\.exe$", re.I)
 SETUP_ARGS = ["/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART", "/CLOSEAPPLICATIONS", "/relaunch=1"]
 DONE = ".staged"  # (written last: a staged version is only used when it's all there)
+APPLYING = "applying.json"  # (a Setup exe started: a second start within SETUP_WAIT doesn't start another)
+SETUP_WAIT = 180
+APP_ID = "{EFD46257-53C0-4679-BE8B-2B76DDCD3CD9}"  # (tools/installer.iss's AppId)
+UNINSTALL_KEY = os.environ.get("AGPS_COLLECTOR_UNINSTALL_KEY") or \
+    rf"Software\Microsoft\Windows\CurrentVersion\Uninstall\{APP_ID}_is1"
 
 
 def vtuple(v: str) -> tuple:
@@ -188,8 +193,11 @@ def apply(staged: Path, folder: Path) -> bool:
         return False
     setup = _setup_exe(staged)
     if setup:
+        if setup_running(folder):  # (started a moment ago, by a start before this one: it starts the app itself)
+            return True
         flags = getattr(subprocess, "DETACHED_PROCESS", 0) | getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0)
         subprocess.Popen([str(setup), *SETUP_ARGS], creationflags=flags, close_fds=True)
+        mark_setup(folder, staged.name)
         return True
     inner = next((p for p in staged.iterdir() if p.is_dir() and (p / Path(sys.executable).name).is_file()), staged)
     cmd = Path(folder) / "update" / "updater.cmd"
@@ -197,6 +205,43 @@ def apply(staged: Path, folder: Path) -> bool:
     subprocess.Popen(["cmd", "/c", str(cmd), str(app_dir()), str(inner), Path(sys.executable).name, str(os.getpid())],
                      creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0), close_fds=True)
     return True
+
+
+def mark_setup(folder: Path, version: str, now: float | None = None) -> None:
+    p = Path(folder) / "update" / APPLYING
+    p.parent.mkdir(parents=True, exist_ok=True)
+    p.write_text(json.dumps({"version": version, "at": time.time() if now is None else now}), encoding="utf-8")
+
+
+def setup_running(folder: Path, now: float | None = None) -> bool:
+    """A Setup exe was started for an update less than SETUP_WAIT ago (it closes the app, installs, starts it again)."""
+    try:
+        d = json.loads((Path(folder) / "update" / APPLYING).read_text(encoding="utf-8"))
+        return 0 <= (time.time() if now is None else now) - float(d["at"]) < SETUP_WAIT
+    except (OSError, ValueError, KeyError, TypeError):
+        return False
+
+
+def heal_uninstall_entry(folder: Path | None = None, key: str | None = None) -> bool:
+    """An installed copy's entry in Apps & features says this version. Setup writes it; a copy updated some other way
+    (an older updater's folder swap, by hand) keeps the old number. Only the player's own HKCU entry, only
+    DisplayVersion, and only when the entry is there. True when it was changed."""
+    if os.name != "nt" or not installed(folder):
+        return False
+    import winreg
+    try:
+        with winreg.OpenKey(winreg.HKEY_CURRENT_USER, key or UNINSTALL_KEY, 0,
+                            winreg.KEY_QUERY_VALUE | winreg.KEY_SET_VALUE) as k:
+            try:
+                shown = winreg.QueryValueEx(k, "DisplayVersion")[0]
+            except FileNotFoundError:
+                shown = None
+            if shown == VERSION:
+                return False
+            winreg.SetValueEx(k, "DisplayVersion", 0, winreg.REG_SZ, VERSION)
+            return True
+    except OSError:
+        return False
 
 
 def check(config, force: bool = False, get=_get) -> dict:

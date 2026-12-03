@@ -6,4 +6,4 @@ a delete link. Nothing about the player is sent: no account or character names, 
 """
 
 APP_NAME = "AzerothGPS Collector"
-VERSION = "0.1.2"
+VERSION = "0.1.3"

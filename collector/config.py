@@ -5,6 +5,8 @@ from __future__ import annotations
 import json
 import os
 import secrets
+import threading
+import time
 from pathlib import Path
 
 DEFAULTS = {
@@ -19,12 +21,13 @@ DEFAULTS = {
     "window": None,  # the window's last {width, height, x, y, maximized}
     "trayNoted": False,
     "closeToTray": True,
+    "startDefaulted": False,  # set once "Start the app" got its default (When WoW Forever starts): startup.py
 }
 
 
 def _stored_has(path: Path, key: str) -> bool:
     try:
-        stored = json.loads(path.read_text(encoding="utf-8"))
+        stored = json.loads(path.read_text(encoding="utf-8-sig"))
     except (OSError, ValueError):
         return True  # unreadable: leave it alone
     return isinstance(stored, dict) and key in stored
@@ -40,8 +43,9 @@ class Config:
         self.folder = Path(folder) if folder else default_dir()
         self.path = self.folder / "config.json"
         self.values = dict(DEFAULTS)
+        self.lock = threading.RLock()  # (the window, the sender and the local API all save: one at a time)
         try:
-            stored = json.loads(self.path.read_text(encoding="utf-8"))
+            stored = json.loads(self.path.read_text(encoding="utf-8-sig"))  # (a BOM too: Notepad, PowerShell)
             if isinstance(stored, dict):
                 self.values.update(stored)
         except (OSError, ValueError):
@@ -59,11 +63,23 @@ class Config:
         return self.values.get(key, DEFAULTS.get(key))
 
     def update(self, **kw) -> None:
-        self.values.update(kw)
-        self.save()
+        with self.lock:
+            self.values.update(kw)
+            self.save()
 
     def save(self) -> None:
-        self.folder.mkdir(parents=True, exist_ok=True)
-        tmp = self.path.with_suffix(".tmp")
-        tmp.write_text(json.dumps(self.values, indent=1), encoding="utf-8")
-        os.replace(tmp, self.path)
+        """Written whole, then swapped in. One save at a time (two threads sharing the .tmp made one fail with
+        PermissionError: the window's close then ended the app instead of going to the tray), and a swap Windows
+        refuses for a moment (an antivirus or the search indexer reading the file) is tried again."""
+        with self.lock:
+            self.folder.mkdir(parents=True, exist_ok=True)
+            tmp = self.path.with_suffix(".tmp")
+            tmp.write_text(json.dumps(self.values, indent=1), encoding="utf-8")
+            for attempt in range(10):
+                try:
+                    os.replace(tmp, self.path)
+                    return
+                except PermissionError:
+                    if attempt == 9:
+                        raise
+                    time.sleep(0.05)

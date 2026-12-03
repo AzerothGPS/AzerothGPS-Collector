@@ -43,6 +43,7 @@
     $("pause").checked = !!s.paused;
     $("pause").disabled = !s.autoUpload;
     $("auto-update").checked = !!s.autoUpdate;
+    if (document.activeElement !== $("start-mode")) $("start-mode").value = s.startMode || "off";
     if (document.activeElement !== $("credit")) $("credit").value = s.credit || "";
     if (document.activeElement !== $("game")) $("game").value = s.game || "";
     var sel = $("account");
@@ -102,6 +103,7 @@
   $("auto-update").addEventListener("change", function () { set({ autoUpdate: this.checked }); });
   $("credit-save").addEventListener("click", function () { set({ credit: $("credit").value }); });
   $("account").addEventListener("change", function () { set({ account: this.value }); });
+  $("start-mode").addEventListener("change", function () { set({ startMode: this.value }); });
   $("game-save").addEventListener("click", function () { set({ game: $("game").value }); });
   $("send-now").addEventListener("click", function () {
     $("send-note").textContent = "Sending...";

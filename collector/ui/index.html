@@ -96,7 +96,7 @@
     <!-- Settings -->
     <section class="page" id="page-settings">
       <h1>Settings</h1>
-      <p class="lead">Where WoW Forever is, which account is read, and how the app updates.</p>
+      <p class="lead">Where WoW Forever is, which account is read, when the app starts and how it updates.</p>
       <div class="panel">
         <h3>WoW Forever folder</h3>
         <p class="dim">The folder with WTF and Interface in it.</p>
@@ -105,6 +105,15 @@
           <button class="btn gold" id="game-save">Use This Folder</button>
         </div>
         <div class="field"><label for="account">Account read</label><select id="account"></select></div>
+      </div>
+      <div class="panel">
+        <h3>Starting the app</h3>
+        <p class="dim">With WoW Forever, the app starts in the tray by itself, so what you collect is sent without opening it.</p>
+        <div class="field"><label for="start-mode">Start the app</label><select id="start-mode">
+          <option value="wow">When WoW Forever starts</option>
+          <option value="windows">When Windows starts</option>
+          <option value="off">Off</option>
+        </select></div>
       </div>
       <div class="panel">
         <h3>Updates</h3>

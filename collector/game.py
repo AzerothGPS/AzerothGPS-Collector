@@ -1,6 +1,6 @@
 """The WoW Forever folder: finding it, its accounts, the AzerothGPS addons' saved files, and whether WoW runs.
 
-The game folder is the client's own folder (`...\\World of Warcraft\\_classic_beta_`), the one with `WTF` and
+The game folder is the client's own folder (`...\\World of Warcraft\\_forever_`), the one with `WTF` and
 `Interface`. Nothing here writes to it.
 """
 
@@ -11,12 +11,14 @@ import re
 from dataclasses import dataclass, field
 from pathlib import Path
 
-GAME_EXE = "WowB.exe"  # WoW Forever's client
+GAME_EXE = "Wow.exe"  # WoW Forever's client (in _forever_)
+GAME_EXES = (GAME_EXE, "WowB.exe")  # (and the beta client's, where a tester has it)
 
 
-def game_exe() -> str:
-    """The client's file name (AGPS_COLLECTOR_WOW_EXE stands in another program for tests: never the real game)."""
-    return os.environ.get("AGPS_COLLECTOR_WOW_EXE") or GAME_EXE
+def game_exes() -> tuple[str, ...]:
+    """The client's file names (AGPS_COLLECTOR_WOW_EXE stands in another program for tests: never the real game)."""
+    test = os.environ.get("AGPS_COLLECTOR_WOW_EXE")
+    return (test,) if test else GAME_EXES
 PRODUCT_FOLDER = "_forever_"
 # (the live client's folder first; the beta's too, where a tester has it)
 PRODUCT_FOLDERS = ("_forever_", "_classic_beta_")
@@ -93,7 +95,11 @@ def wow_pid() -> int | None:
     if os.name != "nt":
         return None
     from . import procs
-    return procs.find(game_exe())
+    for exe in game_exes():
+        pid = procs.find(exe)
+        if pid is not None:
+            return pid
+    return None
 
 
 def wow_running() -> bool:

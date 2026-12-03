@@ -12,7 +12,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import urlparse
 
-from . import APP_NAME, VERSION, collect, game, selfupdate
+from . import APP_NAME, VERSION, collect, game, selfupdate, startup
 from .config import Config
 
 UI_DIR = Path(__file__).resolve().parent / "ui"
@@ -31,6 +31,16 @@ class App:
             self.game = found[0] if found else None
         self.collected, self.read_at, self.note = {}, None, ""
         self.update_state = {"state": "off"}
+        self.show_window = None  # (the window's hooks, once it's open: __main__)
+        self.has_tray = lambda: False
+        self.start_waiter = None  # (the app as installed: "When WoW Forever starts" starts its helper now: __main__)
+
+    def start_mode(self) -> str:
+        """Settings' "Start the app": "wow" (When WoW Forever starts), "windows" or "off" (startup.py)."""
+        try:
+            return startup.mode()
+        except OSError:
+            return "off"
 
     def account(self) -> str | None:
         accts = collect.accounts(self.game)
@@ -71,7 +81,8 @@ class App:
                 "autoUpload": self.config["autoUpload"], "paused": self.config["paused"],
                 "credit": self.config["credit"], "autoUpdate": self.config["autoUpdate"],
                 "overview": collect.overview(self.collected, self.sender), "readAt": self.read_at,
-                "log": list(reversed(self.sender.state["log"][-50:])), "note": self.note, "update": self.update_state}
+                "log": list(reversed(self.sender.state["log"][-50:])), "note": self.note, "update": self.update_state,
+                "startMode": self.start_mode(), "tray": bool(self.has_tray())}
 
     def handle(self, method: str, path: str, body: dict):
         if path == "/api/state":
@@ -90,6 +101,14 @@ class App:
                 changes["credit"] = credit
             if isinstance(body.get("account"), str) and body["account"] in collect.accounts(self.game):
                 changes["account"] = body["account"]
+            if body.get("startMode") in startup.MODES:
+                try:
+                    startup.set_mode(body["startMode"])
+                    if body["startMode"] == "wow" and self.start_waiter:
+                        self.start_waiter()
+                except OSError as e:
+                    return {"error": f"Windows wouldn't save that ({e.strerror or e})."}
+                changes["startDefaulted"] = True  # (the player's choice: never set again by the app)
             if isinstance(body.get("game"), str):
                 g = game.normalize(body["game"])
                 if not g:
@@ -99,6 +118,11 @@ class App:
             self.config.update(**changes)
             self.refresh()
             return self.state()
+        if path == "/api/show":  # (a second start: this one's window shown instead)
+            if self.show_window:
+                self.show_window()
+                return {"ok": True}
+            return {"ok": False}
         if path == "/api/send":  # (Send Now: one batch, whatever the switch)
             self.refresh()
             entry = self.sender.upload(self.collected, self.config["credit"], self.config["install"])

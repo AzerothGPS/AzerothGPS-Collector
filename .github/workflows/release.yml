@@ -50,6 +50,18 @@ jobs:
       - name: Build
         run: python tools/build_exe.py
 
+      # The built app must start: it checks it has every part (a module that didn't compile is left out of the build
+      # silently, and the app then can't open). build_exe.py runs this too; here it's a step of its own, before upload.
+      - name: The built app starts (self-test)
+        shell: pwsh
+        run: |
+          $exe = "dist\AzerothGPS Collector\AzerothGPS Collector.exe"
+          $out = Join-Path $env:RUNNER_TEMP "self-test.json"
+          $p = Start-Process $exe -ArgumentList @("--self-test", $out) -PassThru -Wait
+          Get-Content $out
+          $r = Get-Content $out -Raw | ConvertFrom-Json
+          if ($p.ExitCode -ne 0 -or -not $r.ok -or $r.version -ne $env:VERSION) { Write-Error "The built app failed its self-test"; exit 1 }
+
       - name: Inno Setup (pinned)
         shell: pwsh
         run: |

@@ -15,7 +15,7 @@ import time
 import webbrowser
 from pathlib import Path
 
-from . import APP_NAME, instance, selfupdate, window
+from . import APP_NAME, instance, selfupdate, startup, window
 from .config import Config
 from .server import App, serve
 from .window import HEIGHT, WIDTH
@@ -32,7 +32,34 @@ def edge_path() -> str | None:
     return shutil.which("msedge")
 
 
+def start_default(config: Config, key: str | None = None) -> bool:
+    """Once per install: "Start the app" set to When WoW Forever starts, unless it already has a mode (a value in the
+    Run key: the player's own choice is kept). Later the player's choice in Settings is the only thing that changes it.
+    True when it set the default."""
+    if config["startDefaulted"]:
+        return False
+    done = False
+    if startup.entry(key) is None:
+        startup.set_mode("wow", key)
+        done = True
+    config.update(startDefaulted=True)
+    return done
+
+
+def own_start(args) -> bool:
+    """The app on the player's own settings, as installed: it may set what starts it with Windows (a run from source,
+    or on another data folder, leaves the Run key alone; tests use their own key: AGPS_COLLECTOR_RUN_KEY)."""
+    return os.name == "nt" and (bool(startup.TEST_KEY) or (getattr(sys, "frozen", False) and not args.data_dir))
+
+
 def main(argv: list[str] | None = None) -> int:
+    argv = sys.argv[1:] if argv is None else argv
+    if "--wait-for-wow" in argv:  # (the small helper: waiter.py)
+        from . import waiter
+        return waiter.main(argv)
+    if "--self-test" in argv:
+        from . import selftest
+        return selftest.main(argv)
     ap = argparse.ArgumentParser(prog="collector", description=APP_NAME)
     ap.add_argument("--game", help="the WoW Forever folder (..._forever_); else the saved one, else found")
     ap.add_argument("--data-dir", help="the app's own folder (settings, what's been sent)")
@@ -40,6 +67,8 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--no-window", action="store_true", help="just serve, and print the window's address")
     ap.add_argument("--browser", action="store_true", help="the default browser, not an app window")
     ap.add_argument("--tray", action="store_true", help="start in the tray, no window (Windows startup)")
+    ap.add_argument("--wait-for-wow", action="store_true", help="wait for WoW Forever, then start in the tray")
+    ap.add_argument("--self-test", metavar="FILE", help="check the app has all its parts; the result to FILE")
     args = ap.parse_args(argv)
 
     config = Config(Path(args.data_dir) if args.data_dir else None)
@@ -48,6 +77,17 @@ def main(argv: list[str] | None = None) -> int:
             instance.wake(config.folder)
         return 0
     app = App(config, args.game)
+    selfupdate.heal_uninstall_entry()  # (Apps & features shows this version)
+    if own_start(args):
+        try:
+            start_default(config)
+            startup.refresh()  # (the value points at this copy of the app)
+            if startup.mode() == "wow":
+                from . import waiter
+                waiter.spawn()
+                app.start_waiter = waiter.spawn
+        except OSError:
+            pass
     if config["autoUpdate"]:  # (on launch: a newer version staged and swapped in before the window opens)
         st = selfupdate.check(config)
         app.update_state = st
@@ -64,6 +104,7 @@ def main(argv: list[str] | None = None) -> int:
 
         def ready(hooks):
             app.show_window = hooks.show
+            app.has_tray = hooks.has_tray
 
         if not args.browser and window.run(url, config, hidden=args.tray, on_ready=ready):
             return 0
