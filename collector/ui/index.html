@@ -1,0 +1,54 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>AzerothGPS Collector</title>
+<link rel="stylesheet" href="style.css">
+<script src="app.js" defer></script>
+</head>
+<body>
+<header>
+  <img src="logo.png" alt="" class="logo">
+  <h1>AzerothGPS Collector</h1>
+  <span id="version" class="muted"></span>
+</header>
+
+<main>
+  <section class="cards" id="cards">
+    <div class="card"><b id="c-npcs">0</b><span>NPCs found</span></div>
+    <div class="card"><b id="c-guards">0</b><span>Guards</span></div>
+    <div class="card"><b id="c-objects">0</b><span>Objects</span></div>
+    <div class="card"><b id="c-reports">0</b><span>Reports</span></div>
+    <div class="card"><b id="c-sent">0</b><span>Records sent</span></div>
+    <div class="card"><b id="c-pending">0</b><span>Waiting to send</span></div>
+    <div class="card wide"><b id="c-last">Never</b><span>Last upload</span></div>
+  </section>
+  <p class="muted" id="game-line"></p>
+
+  <section class="panel">
+    <h2>Sending</h2>
+    <label class="row"><input type="checkbox" id="auto"> Send my collected NPC data automatically</label>
+    <label class="row"><input type="checkbox" id="pause"> Pause sending</label>
+    <p class="muted">What's sent: each NPC's id, name, title, level, type and how it reacts to you, where and when you saw it, what its windows showed when you opened them, and your Report a Problem reports. Never your account, character names, chat, guild, realm, items or finds. The app reads only the collected part of AzerothGPS's saved file and never changes anything in your game folder.</p>
+    <p><button id="send-now">Send Now</button> <span id="send-note" class="muted"></span></p>
+    <label class="row">Name to thank on the website (optional):
+      <input type="text" id="credit" maxlength="24"> <button id="credit-save">Save</button></label>
+  </section>
+
+  <section class="panel">
+    <h2>Uploads</h2>
+    <table><thead><tr><th>When</th><th>Records</th><th>Reports</th><th>Id</th><th></th></tr></thead>
+      <tbody id="log"></tbody></table>
+  </section>
+
+  <section class="panel">
+    <h2>Settings</h2>
+    <label class="row"><input type="checkbox" id="auto-update"> Update the app by itself when it starts</label>
+    <p><button id="check-update">Check for Updates</button> <span id="update-note" class="muted"></span></p>
+    <label class="row">Account: <select id="account"></select></label>
+    <label class="row">WoW Forever folder: <input type="text" id="game" size="50"> <button id="game-save">Use This Folder</button></label>
+  </section>
+  <p id="note" class="note"></p>
+</main>
+</body>
+</html>

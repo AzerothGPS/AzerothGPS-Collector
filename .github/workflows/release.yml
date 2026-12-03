@@ -1,0 +1,71 @@
+# Build and publish a release when a version tag (v1.2.3) is pushed. Nothing else starts it: no pull requests, no
+# branch pushes, so no code from a fork ever runs here. GitHub-hosted Windows runner (free for public repos; no
+# self-hosted runner on a public repo).
+#
+# The release gets AzerothGPS-Collector-<version>.zip (the "AzerothGPS Collector" folder) and SHA256SUMS: the app's
+# self-update reads the latest release and checks the zip against SHA256SUMS. The builds are not code-signed.
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  release:
+    runs-on: windows-latest
+    timeout-minutes: 30
+    permissions:
+      contents: write  # (to create the release)
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.14"
+
+      - name: Tag matches the app's version
+        shell: bash
+        run: |
+          ver="$(python -c "import collector; print(collector.VERSION)")"
+          test "v$ver" = "$GITHUB_REF_NAME" || { echo "tag $GITHUB_REF_NAME but collector/__init__.py says $ver"; exit 1; }
+          echo "VERSION=$ver" >> "$GITHUB_ENV"
+
+      - name: Install
+        run: python -m pip install -r requirements-build.txt
+
+      - name: Tests
+        run: python -m pytest tests -q
+
+      - name: Build
+        run: python tools/build_exe.py
+
+      - name: Zip and checksum
+        shell: bash
+        run: |
+          python - <<'PY'
+          import hashlib, os, shutil
+          name = f"AzerothGPS-Collector-{os.environ['VERSION']}"
+          z = shutil.make_archive(name, "zip", root_dir="dist", base_dir="AzerothGPS Collector")
+          digest = hashlib.sha256(open(z, "rb").read()).hexdigest()
+          with open("SHA256SUMS", "w", newline="\n") as f:
+              f.write(f"{digest}  {os.path.basename(z)}\n")
+          PY
+          cat SHA256SUMS
+
+      - name: Publish the release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "$GITHUB_REF_NAME" "AzerothGPS-Collector-$VERSION.zip" SHA256SUMS \
+            --repo "$GITHUB_REPOSITORY" --title "AzerothGPS Collector $VERSION" \
+            --notes "Unsigned Windows build. Unzip and run AzerothGPS Collector.exe; if Windows SmartScreen stops it, choose More info > Run anyway. SHA256SUMS lists the zip's checksum."
