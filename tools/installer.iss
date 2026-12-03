@@ -41,7 +41,14 @@ OutputBaseFilename=AzerothGPS-Collector-Setup-{#AppVersion}
 SetupIconFile=collector\ui\app.ico
 UninstallDisplayIcon={app}\{#AppExe}
 UninstallDisplayName={#AppName}
-WizardStyle=modern
+; The app's look: dark, gold accents, the faded road map and the logo (pictures: tools/make_installer_images.py).
+WizardStyle=modern dark hidebevels includetitlebar
+WizardBackColor=#0a0b0d
+WizardBackImageFile=tools\installer\back-596.png,tools\installer\back-994.png,tools\installer\back-1272.png
+WizardImageFile=tools\installer\side-202.png,tools\installer\side-336.png,tools\installer\side-430.png
+WizardImageBackColor=#0a0b0d
+WizardSmallImageFile=tools\installer\small-58.png,tools\installer\small-97.png,tools\installer\small-124.png
+DisableWelcomePage=no
 Compression=lzma2
 SolidCompression=yes
 CloseApplications=force
@@ -50,8 +57,14 @@ RestartApplications=no
 [Languages]
 Name: "english"; MessagesFile: "compiler:Default.isl"
 
+[LangOptions]
+WelcomeFontName=Segoe UI Semibold
+WelcomeFontSize=14
+
 [Messages]
 ; Headings in sentence case (buttons stay Title Case).
+WelcomeLabel1=Welcome to [name]
+WelcomeLabel2=This will install [name/ver] for your Windows account (no admin needed).%n%nIt sends what your game collected to azerothgps.com for you. Your settings stay where they are when you update.
 WizardSelectDir=Select destination location
 WizardSelectTasks=Select additional tasks
 WizardReady=Ready to install
@@ -59,6 +72,8 @@ WizardPreparing=Preparing to install
 WizardInstalling=Installing
 FinishedHeadingLabel=Completing the [name] setup
 WizardUninstalling=Uninstall status
+
+[CustomMessages]
 AdditionalIcons=Additional shortcuts:
 CreateDesktopIcon=Create a &desktop shortcut
 
@@ -83,6 +98,24 @@ Filename: "{app}\{#AppExe}"; Description: "Launch now"; Flags: nowait postinstal
 Filename: "{app}\{#AppExe}"; Flags: nowait; Check: Relaunch
 
 [Code]
+const
+  Gold = $4EC1F2;    // (#f2c14e: Inno's colors are $BBGGRR)
+  GoldHi = $8AE0FF;  // (#ffe08a)
+
+procedure InitializeWizard;
+begin
+  // Headings in the app's gold.
+  // (the dark style paints every label's text its own color: seFont off lets these keep theirs)
+  WizardForm.WelcomeLabel1.StyleElements := WizardForm.WelcomeLabel1.StyleElements - [seFont];
+  WizardForm.FinishedHeadingLabel.StyleElements := WizardForm.FinishedHeadingLabel.StyleElements - [seFont];
+  WizardForm.PageNameLabel.StyleElements := WizardForm.PageNameLabel.StyleElements - [seFont];
+  WizardForm.PageDescriptionLabel.StyleElements := WizardForm.PageDescriptionLabel.StyleElements - [seFont];
+  WizardForm.WelcomeLabel1.Font.Color := Gold;
+  WizardForm.FinishedHeadingLabel.Font.Color := Gold;
+  WizardForm.PageNameLabel.Font.Color := Gold;
+  WizardForm.PageDescriptionLabel.Font.Color := GoldHi;
+end;
+
 function Relaunch: Boolean;
 begin
   Result := WizardSilent and (ExpandConstant('{param:relaunch|0}') = '1');
