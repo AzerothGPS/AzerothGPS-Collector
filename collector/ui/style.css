@@ -134,6 +134,3 @@ td:last-child { text-align: right; }
 td.err { color: var(--bad); }
 .empty-state { color: var(--faint); padding: 26px 0; text-align: center; margin: 0; }
 
-.thanks { border-color: rgba(232, 184, 64, .45); }
-.thanks p { margin: 0; font-size: 14.5px; line-height: 1.55; }
-.thanks strong { color: var(--gold-hi); }
