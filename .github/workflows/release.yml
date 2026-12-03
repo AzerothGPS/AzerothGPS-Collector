@@ -2,8 +2,10 @@
 # branch pushes, so no code from a fork ever runs here. GitHub-hosted Windows runner (free for public repos; no
 # self-hosted runner on a public repo).
 #
-# The release gets AzerothGPS-Collector-<version>.zip (the "AzerothGPS Collector" folder) and SHA256SUMS: the app's
-# self-update reads the latest release and checks the zip against SHA256SUMS. The builds are not code-signed.
+# The release gets AzerothGPS-Collector-Setup-<version>.exe (the installer, tools/installer.iss: Inno Setup, pinned),
+# AzerothGPS-Collector-<version>.zip (the "AzerothGPS Collector" folder, portable) and SHA256SUMS listing both: the
+# app's self-update reads the latest release and checks the Setup exe (installed copies) or the zip (portable copies)
+# against SHA256SUMS. The builds are not code-signed.
 name: Release
 
 on:
@@ -48,17 +50,33 @@ jobs:
       - name: Build
         run: python tools/build_exe.py
 
-      - name: Zip and checksum
+      - name: Inno Setup (pinned)
+        shell: pwsh
+        run: |
+          choco install innosetup --version=6.7.1 --allow-downgrade --no-progress -y
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
+          if (-not (Test-Path $iscc)) { Write-Error "ISCC.exe not found"; exit 1 }
+          "ISCC=$iscc" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+
+      - name: Installer
+        shell: pwsh
+        run: |
+          & $env:ISCC "/DAppVersion=$env:VERSION" tools\installer.iss
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          Move-Item "dist\AzerothGPS-Collector-Setup-$env:VERSION.exe" .
+
+      - name: Zip and checksums
         shell: bash
         run: |
-          python - <<'PY'
+          python - <<'EOF'
           import hashlib, os, shutil
-          name = f"AzerothGPS-Collector-{os.environ['VERSION']}"
-          z = shutil.make_archive(name, "zip", root_dir="dist", base_dir="AzerothGPS Collector")
-          digest = hashlib.sha256(open(z, "rb").read()).hexdigest()
+          ver = os.environ["VERSION"]
+          z = shutil.make_archive(f"AzerothGPS-Collector-{ver}", "zip", root_dir="dist", base_dir="AzerothGPS Collector")
           with open("SHA256SUMS", "w", newline="\n") as f:
-              f.write(f"{digest}  {os.path.basename(z)}\n")
-          PY
+              for name in (f"AzerothGPS-Collector-Setup-{ver}.exe", os.path.basename(z)):
+                  f.write(f"{hashlib.sha256(open(name, 'rb').read()).hexdigest()}  {name}\n")
+          EOF
           cat SHA256SUMS
 
       - name: Publish the release
@@ -66,6 +84,13 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release create "$GITHUB_REF_NAME" "AzerothGPS-Collector-$VERSION.zip" SHA256SUMS \
-            --repo "$GITHUB_REPOSITORY" --title "AzerothGPS Collector $VERSION" \
-            --notes "Unsigned Windows build. Unzip and run AzerothGPS Collector.exe; if Windows SmartScreen stops it, choose More info > Run anyway. SHA256SUMS lists the zip's checksum."
+          cat > notes.md <<EOF
+          Unsigned Windows build.
+
+          - **AzerothGPS-Collector-Setup-$VERSION.exe**: the installer. Run it to install the app for your Windows account (no admin needed), with a Start menu shortcut and an uninstaller in Apps & features. Installing over an older version keeps your settings.
+          - **AzerothGPS-Collector-$VERSION.zip**: the portable copy. Unzip it anywhere and run AzerothGPS Collector.exe.
+
+          If Windows SmartScreen stops it, choose More info > Run anyway. SHA256SUMS lists the checksums of both.
+          EOF
+          gh release create "$GITHUB_REF_NAME" "AzerothGPS-Collector-Setup-$VERSION.exe" "AzerothGPS-Collector-$VERSION.zip" SHA256SUMS \
+            --repo "$GITHUB_REPOSITORY" --title "AzerothGPS Collector $VERSION" --notes-file notes.md

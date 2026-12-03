@@ -99,6 +99,48 @@ def test_an_update_must_match_its_checksum(tmp_path, monkeypatch):
 def test_updates_come_from_the_public_repo():
     assert U.DEFAULT_REPO == "AzerothGPS/AzerothGPS-Collector"
     assert U.ASSET.match("AzerothGPS-Collector-0.1.0.zip")  # (the name the release workflow gives the zip)
+    assert U.SETUP.match("AzerothGPS-Collector-Setup-0.1.1.exe")  # (and the Setup exe)
+    assert not U.ASSET.match("AzerothGPS-Collector-Setup-0.1.1.exe") and not U.SETUP.match("AzerothGPS-Collector-0.1.1.zip")
+
+
+def test_an_installed_copy_updates_with_the_setup_exe(tmp_path, monkeypatch):
+    app = tmp_path / "Programs"
+    app.mkdir()
+    assert not U.installed(app)
+    (app / "unins000.exe").write_bytes(b"u")
+    assert U.installed(app)
+    setup, name = b"setup exe", "AzerothGPS-Collector-Setup-0.2.0.exe"
+    sums = f"{hashlib.sha256(b'zip').hexdigest()}  AzerothGPS-Collector-0.2.0.zip\n" \
+           f"{hashlib.sha256(setup).hexdigest()}  {name}\n"
+    zipped = {"name": "AzerothGPS-Collector-0.2.0.zip", "browser_download_url": "https://x/AzerothGPS-Collector-0.2.0.zip"}
+    summed = {"name": "SHA256SUMS", "browser_download_url": "https://x/SHA256SUMS"}
+    with_setup = {"tag_name": "v0.2.0", "assets": [zipped, summed, {"name": name, "browser_download_url": "https://x/" + name}]}
+    monkeypatch.setattr(U, "REPO", "Owner/Repo")
+    monkeypatch.setattr(U, "installed", lambda folder=None: True)
+
+    def get(rel, body=setup):
+        def g(url, limit):
+            if "api.github.com" in url:
+                return json.dumps(rel).encode()
+            return sums.encode() if url.endswith("SHA256SUMS") else body if url.endswith(".exe") else b"zip"
+        return g
+
+    config = Config(tmp_path / "app")
+    st = U.check(config, force=True, get=get({"tag_name": "v0.2.0", "assets": [zipped, summed]}))
+    assert st["state"] == "available"  # (no Setup exe in the release: not swapped in from the zip)
+    st = U.check(config, force=True, get=get(with_setup, b"tampered"))
+    assert st["state"] == "failed"
+    st = U.check(config, force=True, get=get(with_setup))
+    assert st["state"] == "ready" and (Path(st["path"]) / name).read_bytes() == setup
+    assert U._setup_exe(Path(st["path"])).name == name
+    assert U.pending(config.folder) == Path(st["path"])  # (Check for Updates staged it: used at the next start)
+    st = U.check(config, get=get(with_setup))
+    assert st["state"] == "ready" and st["version"] == "0.2.0"
+    assert U.pending(config.folder, setup=False) is None  # (a zip copy doesn't take a Setup exe)
+    old = config.folder / "update" / "0.0.9"
+    old.mkdir()
+    U.pending(config.folder)
+    assert not old.exists()  # (older versions left behind are cleared)
 
 
 TYPED_SAVED = '''AzerothGPS_Collected = {

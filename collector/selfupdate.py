@@ -8,6 +8,11 @@ running .exe can't replace itself) waits for the app to quit, moves the running 
 moves the new one in and starts it; if the new one doesn't start, the previous version comes back. "Check for
 Updates" and the auto-update switch (on by default) in Settings.
 
+Installed with the Setup exe (an uninstaller, unins000.exe, beside the app): the release's Setup exe instead, checked
+against the same SHA256SUMS and run silently (/VERYSILENT ... /RELAUNCH=1). It closes the app, installs over it and
+starts it again, and the uninstaller and the version in Apps & features stay right (swapping the folder would leave the
+uninstaller behind in the previous one). A version staged by Check for Updates is used at the next start.
+
 The releases come from github.com/AzerothGPS/AzerothGPS-Collector (AGPS_COLLECTOR_REPO stands in another repo for
 tests; set blank, no check at all).
 """
@@ -18,6 +23,7 @@ import hashlib
 import json
 import os
 import re
+import shutil
 import subprocess
 import sys
 import time
@@ -33,6 +39,9 @@ REPO = os.environ.get("AGPS_COLLECTOR_REPO", DEFAULT_REPO).strip()
 EVERY = 24 * 3600
 MAX_ZIP = 300 * 1024 * 1024
 ASSET = re.compile(r"^AzerothGPS[-_ ]Collector[-_ ]v?(\d+(?:\.\d+)*)\.zip$", re.I)
+SETUP = re.compile(r"^AzerothGPS[-_ ]Collector[-_ ]Setup[-_ ]v?(\d+(?:\.\d+)*)\.exe$", re.I)
+SETUP_ARGS = ["/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART", "/CLOSEAPPLICATIONS", "/relaunch=1"]
+DONE = ".staged"  # (written last: a staged version is only used when it's all there)
 
 
 def vtuple(v: str) -> tuple:
@@ -50,7 +59,7 @@ def _get(url: str, limit: int) -> bytes:
 
 
 def latest(get=_get) -> dict | None:
-    """The newest release newer than this app: {version, zip, sums}, or None."""
+    """The newest release newer than this app: {version, zip, sums, setup (None when the release has none)}, or None."""
     if not REPO:
         return None
     try:
@@ -63,16 +72,29 @@ def latest(get=_get) -> dict | None:
     version = str(rel.get("tag_name") or "").lstrip("v")
     if vtuple(version) <= vtuple(VERSION):
         return None
-    zip_url = sums_url = None
+    zip_url = sums_url = setup_url = None
     for a in rel.get("assets") or []:
         name, url = a.get("name") or "", a.get("browser_download_url") or ""
         if ASSET.match(name):
             zip_url = url
+        elif SETUP.match(name):
+            setup_url = url
         elif name.upper() == "SHA256SUMS":
             sums_url = url
     if not (zip_url and sums_url):
         return None
-    return {"version": version, "zip": zip_url, "sums": sums_url}
+    return {"version": version, "zip": zip_url, "sums": sums_url, "setup": setup_url}
+
+
+def app_dir() -> Path:
+    return Path(sys.executable).parent
+
+
+def installed(folder: Path | None = None) -> bool:
+    """The app was installed by the Setup exe: its uninstaller is beside it (a zip copy has none; from source, no)."""
+    if folder is None and not getattr(sys, "frozen", False):
+        return False
+    return any(Path(folder or app_dir()).glob("unins*.exe"))
 
 
 def verify(blob: bytes, sums: str, name: str) -> bool:
@@ -85,15 +107,23 @@ def verify(blob: bytes, sums: str, name: str) -> bool:
     return False
 
 
-def stage(rel: dict, folder: Path, get=_get) -> Path | None:
-    """The new version downloaded, checked and unpacked into <folder>/update/<version>; None when it fails a check."""
-    name = rel["zip"].rsplit("/", 1)[-1]
-    blob = get(rel["zip"], MAX_ZIP)
+def stage(rel: dict, folder: Path, get=_get, setup: bool = False) -> Path | None:
+    """The new version downloaded, checked and unpacked into <folder>/update/<version> (setup: its Setup exe saved
+    there instead); None when it fails a check."""
+    url = rel["setup"] if setup else rel["zip"]
+    name = url.rsplit("/", 1)[-1]
+    blob = get(url, MAX_ZIP)
     sums = get(rel["sums"], 64 * 1024).decode("utf-8", "replace")
     if not verify(blob, sums, name):
         return None
     out = Path(folder) / "update" / rel["version"]
+    if out.exists():
+        shutil.rmtree(out, ignore_errors=True)
     out.mkdir(parents=True, exist_ok=True)
+    if setup:
+        (out / name).write_bytes(blob)
+        (out / DONE).write_text(name, encoding="ascii")
+        return out
     zpath = out.with_suffix(".zip")
     zpath.write_bytes(blob)
     with zipfile.ZipFile(zpath) as z:
@@ -102,7 +132,32 @@ def stage(rel: dict, folder: Path, get=_get) -> Path | None:
                 return None
         z.extractall(out)
     zpath.unlink(missing_ok=True)
+    (out / DONE).write_text(name, encoding="ascii")
     return out
+
+
+def pending(folder: Path, setup: bool | None = None) -> Path | None:
+    """A version newer than this one, staged whole by an earlier check (Check for Updates: "restart the app"), of the
+    kind this copy uses (a Setup exe when installed, else an unpacked zip); the newest one, or None."""
+    setup = installed() if setup is None else setup
+    best = None
+    for d in (Path(folder) / "update").glob("*"):
+        if not d.is_dir():
+            continue
+        if vtuple(d.name) <= vtuple(VERSION):  # (this version or older: already in use, or left behind)
+            shutil.rmtree(d, ignore_errors=True)
+            continue
+        if not (d / DONE).is_file():
+            continue
+        if bool(_setup_exe(d)) != setup:
+            continue
+        if best is None or vtuple(d.name) > vtuple(best.name):
+            best = d
+    return best
+
+
+def _setup_exe(staged: Path) -> Path | None:
+    return next((p for p in Path(staged).glob("*.exe") if SETUP.match(p.name)), None)
 
 
 UPDATER = r"""@echo off
@@ -127,15 +182,19 @@ exit /b 1
 
 
 def apply(staged: Path, folder: Path) -> bool:
-    """Run the updater for the built app (frozen .exe only; from source, nothing to swap). True when it's started:
-    the app should quit now."""
+    """Run the update for the built app (frozen .exe only; from source, nothing to swap): the staged Setup exe
+    (installed copies), else the updater. True when it's started: the app should quit now."""
     if not getattr(sys, "frozen", False) or os.name != "nt":
         return False
-    app_dir = Path(sys.executable).parent
+    setup = _setup_exe(staged)
+    if setup:
+        flags = getattr(subprocess, "DETACHED_PROCESS", 0) | getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0)
+        subprocess.Popen([str(setup), *SETUP_ARGS], creationflags=flags, close_fds=True)
+        return True
     inner = next((p for p in staged.iterdir() if p.is_dir() and (p / Path(sys.executable).name).is_file()), staged)
     cmd = Path(folder) / "update" / "updater.cmd"
     cmd.write_text(UPDATER, encoding="ascii")
-    subprocess.Popen(["cmd", "/c", str(cmd), str(app_dir), str(inner), Path(sys.executable).name, str(os.getpid())],
+    subprocess.Popen(["cmd", "/c", str(cmd), str(app_dir()), str(inner), Path(sys.executable).name, str(os.getpid())],
                      creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0), close_fds=True)
     return True
 
@@ -146,6 +205,9 @@ def check(config, force: bool = False, get=_get) -> dict:
         return {"state": "off", "why": "update checks are switched off"}
     last = config["updateCheckedAt"] or 0
     if not force and time.time() - last < EVERY:
+        staged = pending(config.folder)
+        if staged:
+            return {"state": "ready", "version": staged.name, "path": str(staged)}
         return {"state": "recent"}
     try:
         rel = latest(get)
@@ -156,9 +218,10 @@ def check(config, force: bool = False, get=_get) -> dict:
     config.update(updateCheckedAt=time.time())
     if not rel:
         return {"state": "current"}
-    if not (config["autoUpdate"] or force):
-        return {"state": "available", "version": rel["version"]}
-    staged = stage(rel, config.folder, get)
+    setup = installed()
+    if not (config["autoUpdate"] or force) or (setup and not rel["setup"]):
+        return {"state": "available", "version": rel["version"]}  # (installed, and the release has no Setup exe)
+    staged = stage(rel, config.folder, get, setup=setup)
     if not staged:
         return {"state": "failed", "why": "the download didn't match its checksum"}
     return {"state": "ready", "version": rel["version"], "path": str(staged)}

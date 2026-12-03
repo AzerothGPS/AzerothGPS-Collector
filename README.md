@@ -12,20 +12,30 @@ sends what your game collected to azerothgps.com by itself, so you don't have to
 - **Reads only** the collected part of AzerothGPS's saved file (`WTF\Account\<account>\SavedVariables\AzerothGPS.lua`),
   and only when the game isn't writing it. It never changes anything in your game folder.
 - **Every upload is listed** with its id and a Delete button (or delete one on azerothgps.com/contribute).
-- **Updates itself** when it starts (a switch turns that off): it reads this repo's latest release, checks the new
-  version's zip against the release's SHA256SUMS before using it, and keeps the previous version to fall back on.
+- **Updates itself** when it starts (a switch turns that off): it reads this repo's latest release and checks the new
+  version against the release's SHA256SUMS before using it. An installed copy runs the new Setup exe silently; a
+  portable copy swaps in the new zip and keeps the previous version to fall back on.
 
 ## Download
 
-Get the zip from [Releases](https://github.com/AzerothGPS/AzerothGPS-Collector/releases), unzip it anywhere, and run
-`AzerothGPS Collector.exe`.
+From [Releases](https://github.com/AzerothGPS/AzerothGPS-Collector/releases):
+
+- **`AzerothGPS-Collector-Setup-<version>.exe`**: the installer. It installs the app for your Windows account (no admin
+  needed) in `%LOCALAPPDATA%\Programs\AzerothGPS Collector`, with a Start menu shortcut, an optional desktop shortcut and
+  an uninstaller in Apps & features. Installing over an older version keeps your settings.
+- **`AzerothGPS-Collector-<version>.zip`**: the portable copy. Unzip it anywhere and run `AzerothGPS Collector.exe`.
+
+Your settings and upload log are kept in `%LOCALAPPDATA%\AzerothGPS Collector`, apart from the app itself.
 
 **The app is not code-signed.** Windows SmartScreen may say "Windows protected your PC" the first time: choose
-**More info**, then **Run anyway**. Each release lists the zip's SHA-256 in `SHA256SUMS` if you want to check it.
+**More info**, then **Run anyway**. Each release lists the SHA-256 of both downloads in `SHA256SUMS` if you want to
+check them.
 
 ## Build
 
 Windows and Python 3.14: `pip install -r requirements-build.txt`, then `python tools/build_exe.py`
 (dist\AzerothGPS Collector\AzerothGPS Collector.exe). Tests: `python -m pytest tests`.
+The installer: [Inno Setup 6](https://jrsoftware.org/isinfo.php), then
+`ISCC /DAppVersion=<version> tools\installer.iss` (dist\AzerothGPS-Collector-Setup-<version>.exe).
 
 Releases are built by GitHub Actions (`.github/workflows/release.yml`) when a `v<version>` tag is pushed.
