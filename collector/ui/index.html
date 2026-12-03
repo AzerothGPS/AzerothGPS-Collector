@@ -2,53 +2,116 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
 <title>AzerothGPS Collector</title>
+<link rel="icon" href="app.ico">
 <link rel="stylesheet" href="style.css">
 <script src="app.js" defer></script>
 </head>
 <body>
-<header>
-  <img src="logo.png" alt="" class="logo">
-  <h1>AzerothGPS Collector</h1>
-  <span id="version" class="muted"></span>
-</header>
+<div class="bg"></div>
+<div class="app">
+  <aside class="side">
+    <div class="brand"><img src="logo.png" alt=""><div><div class="t1">AzerothGPS</div><div class="t2">Collector</div></div></div>
+    <nav class="nav" id="nav">
+      <button data-page="overview" class="on"><svg viewBox="0 0 24 24"><path d="M3 11l9-7 9 7v9a1 1 0 0 1-1 1h-5v-6h-6v6H4a1 1 0 0 1-1-1z"/></svg>Overview</button>
+      <button data-page="uploads"><svg viewBox="0 0 24 24"><path d="M12 15V3m0 0L7.5 7.5M12 3l4.5 4.5M4 17v3h16v-3"/></svg>Uploads</button>
+      <button data-page="settings"><svg viewBox="0 0 24 24"><path d="M4 6h9M17 6h3M4 12h3M11 12h9M4 18h11M19 18h1"/><circle cx="15" cy="6" r="2"/><circle cx="9" cy="12" r="2"/><circle cx="17" cy="18" r="2"/></svg>Settings</button>
+      <button data-page="about"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 11v6M12 7.5v.01"/></svg>About</button>
+    </nav>
+    <div class="status">
+      <div><span class="dot" id="gameDot"></span><span id="gameText">Looking for WoW Forever...</span></div>
+      <div><span class="dot" id="sendDot"></span><span id="sendText">Sending is off</span></div>
+      <span class="note2" id="version"></span>
+    </div>
+  </aside>
 
-<main>
-  <section class="cards" id="cards">
-    <div class="card"><b id="c-npcs">0</b><span>NPCs found</span></div>
-    <div class="card"><b id="c-guards">0</b><span>Guards</span></div>
-    <div class="card"><b id="c-objects">0</b><span>Objects</span></div>
-    <div class="card"><b id="c-reports">0</b><span>Reports</span></div>
-    <div class="card"><b id="c-sent">0</b><span>Records sent</span></div>
-    <div class="card"><b id="c-pending">0</b><span>Waiting to send</span></div>
-    <div class="card wide"><b id="c-last">Never</b><span>Last upload</span></div>
-  </section>
-  <p class="muted" id="game-line"></p>
+  <main class="main">
+    <!-- The window's own title bar (the borderless window only): drag it, double-click to maximize -->
+    <div class="titlebar" id="titlebar" hidden>
+      <div class="tb-buttons">
+        <button id="tbMin" title="Minimize"><svg viewBox="0 0 12 12"><path d="M2 6.5h8"/></svg></button>
+        <button id="tbMax" title="Maximize"><svg viewBox="0 0 12 12" id="tbMaxIcon"><rect x="2.5" y="2.5" width="7" height="7" rx="1"/></svg></button>
+        <button id="tbClose" class="close" title="Close"><svg viewBox="0 0 12 12"><path d="M3 3l6 6M9 3l-6 6"/></svg></button>
+      </div>
+    </div>
+    <div class="scroll">
+    <p id="note" class="note" hidden></p>
 
-  <section class="panel">
-    <h2>Sending</h2>
-    <label class="row"><input type="checkbox" id="auto"> Send my collected NPC data automatically</label>
-    <label class="row"><input type="checkbox" id="pause"> Pause sending</label>
-    <p class="muted">What's sent: each NPC's id, name, title, level, type and how it reacts to you, where and when you saw it, what its windows showed when you opened them, and your Report a Problem reports. Never your account, character names, chat, guild, realm, items or finds. The app reads only the collected part of AzerothGPS's saved file and never changes anything in your game folder.</p>
-    <p><button id="send-now">Send Now</button> <span id="send-note" class="muted"></span></p>
-    <label class="row">Name to thank on the website (optional):
-      <input type="text" id="credit" maxlength="24"> <button id="credit-save">Save</button></label>
-  </section>
+    <!-- Overview -->
+    <section class="page on" id="page-overview">
+      <h1>Overview</h1>
+      <p class="lead" id="game-line"></p>
+      <div class="tiles" id="cards">
+        <div class="tile"><div class="n" id="c-npcs">0</div><div class="l">NPCs found</div></div>
+        <div class="tile"><div class="n" id="c-guards">0</div><div class="l">Guards</div></div>
+        <div class="tile"><div class="n" id="c-objects">0</div><div class="l">Objects</div></div>
+        <div class="tile"><div class="n" id="c-reports">0</div><div class="l">Reports</div></div>
+        <div class="tile"><div class="n" id="c-sent">0</div><div class="l">Records sent</div></div>
+        <div class="tile"><div class="n" id="c-pending">0</div><div class="l">Waiting to send</div></div>
+        <div class="tile wide"><div class="n" id="c-last">Never</div><div class="l">Last upload</div></div>
+      </div>
 
-  <section class="panel">
-    <h2>Uploads</h2>
-    <table><thead><tr><th>When</th><th>Records</th><th>Reports</th><th>Id</th><th></th></tr></thead>
-      <tbody id="log"></tbody></table>
-  </section>
+      <h2>Sending</h2>
+      <div class="panel">
+        <label class="check"><input type="checkbox" id="auto"> Send my collected NPC data automatically</label>
+        <label class="check"><input type="checkbox" id="pause"> Pause sending</label>
+        <p class="dim">What's sent: each NPC's id, name, title, level, type and how it reacts to you, where and when you saw it, what its windows showed when you opened them, and your Report a Problem reports. Never your account, character names, chat, guild, realm, items or finds. The app reads only the collected part of AzerothGPS's saved file and never changes anything in your game folder.</p>
+        <div class="row"><button class="btn gold" id="send-now">Send Now</button> <span id="send-note" class="dim"></span></div>
+        <div class="field"><label for="credit">Name to thank on the website (optional)</label>
+          <input type="text" id="credit" maxlength="24"> <button class="btn small" id="credit-save">Save</button></div>
+      </div>
+    </section>
 
-  <section class="panel">
-    <h2>Settings</h2>
-    <label class="row"><input type="checkbox" id="auto-update"> Update the app by itself when it starts</label>
-    <p><button id="check-update">Check for Updates</button> <span id="update-note" class="muted"></span></p>
-    <label class="row">Account: <select id="account"></select></label>
-    <label class="row">WoW Forever folder: <input type="text" id="game" size="50"> <button id="game-save">Use This Folder</button></label>
-  </section>
-  <p id="note" class="note"></p>
-</main>
+    <!-- Uploads -->
+    <section class="page" id="page-uploads">
+      <h1>Uploads</h1>
+      <p class="lead">Every upload this app sent, newest first. Delete removes that upload from azerothgps.com.</p>
+      <div class="rows">
+        <table><thead><tr><th>When</th><th>Records</th><th>Reports</th><th>Id</th><th></th></tr></thead>
+          <tbody id="log"></tbody></table>
+        <p class="empty-state" id="log-empty">Nothing sent yet.</p>
+      </div>
+    </section>
+
+    <!-- Settings -->
+    <section class="page" id="page-settings">
+      <h1>Settings</h1>
+      <p class="lead">Where WoW Forever is, which account is read, and how the app updates.</p>
+      <div class="panel">
+        <h3>WoW Forever folder</h3>
+        <p class="dim">The folder with WTF and Interface in it.</p>
+        <div class="row">
+          <input type="text" id="game" spellcheck="false" placeholder="Paste the folder's path">
+          <button class="btn gold" id="game-save">Use This Folder</button>
+        </div>
+        <div class="field"><label for="account">Account read</label><select id="account"></select></div>
+      </div>
+      <div class="panel">
+        <h3>Updates</h3>
+        <label class="check"><input type="checkbox" id="auto-update"> Update the app by itself when it starts</label>
+        <div class="row"><button class="btn small" id="check-update">Check for Updates</button> <span id="update-note" class="dim"></span></div>
+      </div>
+    </section>
+
+    <!-- About -->
+    <section class="page" id="page-about">
+      <h1>About</h1>
+      <p class="lead">AzerothGPS Collector sends the NPC data your game collected to azerothgps.com, so you don't have to upload it on the website.</p>
+      <div class="panel">
+        <h3>AzerothGPS Collector <span class="dim" id="about-version"></span></h3>
+        <p class="dim">Opt-in: nothing is sent until you turn on "Send my collected NPC data automatically" or press Send Now. The pause switch stops it any time.</p>
+        <p class="dim">It reads only the collected part of AzerothGPS's saved file, only when the game isn't writing it, and never changes anything in your game folder. Nothing about you is sent: an anonymous install id (random, made on first start) and, only if you type one, a name to thank on the website.</p>
+        <p class="dim">Closing the window leaves the app running in the tray, by the clock, so it keeps sending what you collect. To quit, right-click its tray icon and pick Quit.</p>
+        <div class="row">
+          <a class="btn small" href="https://azerothgps.com" target="_blank" rel="noopener">azerothgps.com</a>
+          <a class="btn small" href="https://github.com/AzerothGPS/AzerothGPS-Collector" target="_blank" rel="noopener">Source Code and Releases</a>
+          <span class="dim">These open in your browser.</span>
+        </div>
+      </div>
+    </section>
+    </div>
+  </main>
+</div>
 </body>
 </html>

@@ -13,7 +13,7 @@ from pathlib import Path
 from . import APP_NAME, winframe
 from .config import Config
 
-WIDTH, HEIGHT = 760, 640
+WIDTH, HEIGHT = 1000, 680
 MIN_W, MIN_H = 900, 600
 ICON = Path(__file__).parent / "ui" / "app.ico"
 BACKGROUND = "#0a0b0d"  # (shown before the page paints: the page's own background)
