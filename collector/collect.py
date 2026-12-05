@@ -16,6 +16,7 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import re
 import time
 import urllib.error
 import urllib.request
@@ -26,6 +27,11 @@ from . import VERSION, luaparse
 API = os.environ.get("AGPS_COLLECTOR_API") or "https://azerothgps.com"
 HEADER = "AGPSC1\n"
 HEADER2 = "AGPSC2\n"  # (NPC records and the typed ones: TYPES)
+# AzerothGPS 1.4.8: "AGPSC3 <addon version> <locale>" on its own line, from what the addon keeps with its collected data
+# ("addon", "locale"); an older addon's data goes as before
+HEADER3 = "AGPSC3 {} {}\n"
+_VERSION_OK = re.compile(r"^[0-9A-Za-z.\-]{1,20}$")
+_LOCALE_OK = re.compile(r"^[A-Za-z]{4}$")
 BATCH = 400
 STEADY = 10
 RETRY_AFTER = 60
@@ -106,19 +112,27 @@ TYPES = {
     "u": ("notable", "kind:k id:n cont:i x:c y:c z:c prec:p map:n level:l cls:k ex:n first:n last:n n:n name:s sub:s"),
     "l": ("links", "kind:k c1:i x1:c y1:c z1:c m1:n c2:i x2:c y2:c z2:c m2:n first:n last:n n:n name:s"),
     "f": ("flips", "cont:i x:c y:c z:c map:n zb:c za:c dc:i dx:c dy:c dz:c why:k first:n last:n n:n legs:g sub:s"),
+    # AzerothGPS 1.4.8: an NPC's own info, one per NPC (its title, faction, the services its windows showed, its
+    # trainer kind, flight node, the quests it offers and takes, the levels seen, its type), and what a vendor sells
+    "i": ("npcinfo", "id:n name:s title:s fg:k svc:k tk:k node:n qo:q qt:q lmin:l lmax:l ctype:s first:n last:n n:n"),
+    "v": ("vendors", "id:n name:s items:q first:n last:n n:n"),
 }
+LIST_MAX = 160  # ("q": a list of whole numbers, base 36 split by "/")
 
 
 # An NPC's sighting with its place (AzerothGPS 1.4.6's spots, "!n"): kept in `records` beside an older addon's plain
 # ones (its `t` "n"); the game's map id, zone and subzone, AzerothGPS's own floor height and its source (floor, grid,
 # ground), indoors or out ("in"/"out"). Packed typed; a plain record as before (pack).
-SIGHTING = "id:n cont:i x:c y:c z:c zsrc:k io:k prec:p map:n react:n level:l first:n last:n n:n name:s zone:s sub:s"
+SIGHTING = ("id:n cont:i x:c y:c z:c zsrc:k io:k prec:p map:n react:n level:l first:n last:n n:n name:s zone:s sub:s "
+            "fg:k pf:k")  # (fg the NPC's faction, pf the player's: AzerothGPS 1.4.8)
+SIGHTING_LEGACY = 17  # (the fields before 1.4.8: types.json's "legacy")
 
 
 # (the fields a record can't be sent without: an older addon's mailbox, kept before these, has no precision or name)
 REQUIRED = {"o": ("kind", "cont", "prec", "first", "last", "n", "name"),
             "u": ("kind", "id", "cont", "prec", "first", "last", "n", "name"),
-            "l": ("kind", "c1", "c2", "first", "last", "n"), "f": ("cont", "x", "y", "why", "first", "last", "n")}
+            "l": ("kind", "c1", "c2", "first", "last", "n"), "f": ("cont", "x", "y", "why", "first", "last", "n"),
+            "i": ("id", "name", "first", "last", "n"), "v": ("id", "name", "items", "first", "last", "n")}
 
 
 def _enc(kind: str, v) -> str:
@@ -130,6 +144,10 @@ def _enc(kind: str, v) -> str:
         return "".join(" " if ch in ";,\t|" else ch for ch in str(v))[:64]
     if kind == "g":
         return "".join(ch for ch in str(v) if ch.isdigit() or "a" <= ch <= "z" or ch in ":/-")[:160]
+    if kind == "q":
+        vals = list(v.values()) if isinstance(v, dict) else v if isinstance(v, list) else []
+        nums = [x for x in vals if isinstance(x, int) and not isinstance(x, bool) and 0 <= x < 36 ** 6]
+        return "/".join(to36(x) for x in nums[:LIST_MAX])
     if not isinstance(v, (int, float)) or isinstance(v, bool):
         return ""
     return to36(v * 10) if kind == "c" else to36(v)
@@ -143,7 +161,10 @@ def _tags(r: dict) -> list[str]:
 def pack_typed(t: str, r: dict) -> str:
     """One typed record as the addon's V.PackTyped writes it."""
     spec = SIGHTING if t == "n" else TYPES[t][1]
-    f = ["!" + t] + [_enc(fd.split(":")[1], r.get(fd.split(":")[0])) for fd in spec.split()]
+    fields = spec.split()
+    if t == "n" and r.get("fg") is None and r.get("pf") is None:
+        fields = fields[:SIGHTING_LEGACY]  # (an older addon's sighting: sent in its own form, as before)
+    f = ["!" + t] + [_enc(fd.split(":")[1], r.get(fd.split(":")[0])) for fd in fields]
     tags = _tags(r)
     return ",".join(f) + ("," + "+".join(tags) if tags else "")
 
@@ -155,9 +176,18 @@ def typed_rows(collected: dict) -> list[tuple[str, str, dict]]:
         rows = collected.get(tbl)
         items = rows.items() if isinstance(rows, dict) else enumerate(rows or [])
         for k, r in items:
-            if isinstance(r, dict) and all(r.get(f) is not None for f in REQUIRED[t]):
+            if isinstance(r, dict) and all(r.get(f) not in (None, [], {}) for f in REQUIRED[t]):
                 out.append((t, str(k), r))
     return out
+
+
+def header(collected: dict, recs: list[dict]) -> str:
+    """The upload's first line: AGPSC3 with the addon's version and language when the addon kept them (1.4.8 and up),
+    else AGPSC2 (typed records) or AGPSC1, as before."""
+    ver, loc = collected.get("addon"), collected.get("locale")
+    if isinstance(ver, str) and _VERSION_OK.match(ver) and isinstance(loc, str) and _LOCALE_OK.match(loc):
+        return HEADER3.format(ver, loc)
+    return HEADER2 if any("_t" in r or r.get("t") == "n" for r in recs) else HEADER
 
 
 def valid(r: dict) -> bool:
@@ -217,10 +247,10 @@ class Sender:
             self.failed = None
             return None
         recs, reps = recs[:BATCH], reps[:20]
-        head = HEADER2 if any("_t" in r or r.get("t") == "n" for r in recs) else HEADER
+        head = header(collected, recs)
         packed = ";".join(pack_typed(r["_t"], r) if "_t" in r else pack_typed("n", r) if r.get("t") == "n" else pack(r)
                           for r in recs)
-        body = {"data": head + packed, "credit": credit or "", "install": install,
+        body = {"data": head + packed, "credit": credit or "", "install": install, "app": VERSION,
                 "reports": [{"kind": r["kind"], "text": str(r.get("text") or "")[:500],
                              "debug": str(r.get("debug") or "")[:6000], "version": str(r.get("version") or "")[:20],
                              "at": int(r["at"]) if isinstance(r.get("at"), (int, float)) else None} for r in reps]}
