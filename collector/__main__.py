@@ -1,7 +1,8 @@
 """Start the app: `python -m collector [--game PATH] [--data-dir DIR] [--no-window] [--tray]`.
 
 The window is pywebview when it's installed (Edge WebView2 in the app's own window), else Microsoft Edge in app mode,
-else the default browser. At launch it checks for an update (selfupdate.py) when auto-update is on.
+else the default browser. At launch, and every few hours while running, it checks for an update (selfupdate.py): installed by itself when
+auto-update is on, else shown on the Overview with Update And Relaunch.
 """
 
 from __future__ import annotations
@@ -11,6 +12,7 @@ import os
 import shutil
 import subprocess
 import sys
+import threading
 import time
 import webbrowser
 from pathlib import Path
@@ -93,6 +95,8 @@ def main(argv: list[str] | None = None) -> int:
         app.update_state = st
         if st.get("state") == "ready" and selfupdate.apply(Path(st["path"]), config.folder):
             return 0
+    else:  # (only looked for: the Overview says so, and its Update And Relaunch installs it)
+        threading.Thread(target=app.check_updates, daemon=True).start()
     httpd, url = serve(app, args.port)
     instance.remember(config.folder, url)
     print(f"{APP_NAME}: {url.split('#')[0]}", flush=True)
@@ -104,6 +108,7 @@ def main(argv: list[str] | None = None) -> int:
 
         def ready(hooks):
             app.show_window = hooks.show
+            app.quit_app = hooks.quit
             app.has_tray = hooks.has_tray
 
         if not args.browser and window.run(url, config, hidden=args.tray, on_ready=ready):

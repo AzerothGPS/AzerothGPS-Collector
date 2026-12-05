@@ -18,6 +18,7 @@ DEFAULTS = {
     "credit": "",  # the name to thank on the website (opt-in, editable, cleared on request)
     "install": None,  # an anonymous id made at first start (random; never anything about the player or the PC)
     "autoUpdate": True,  # self-update on launch (selfupdate.py), on by default
+    "updateLatest": "",  # the newest release the last update check saw (the Overview's "Update available")
     "window": None,  # the window's last {width, height, x, y, maximized}
     "trayNoted": False,
     "closeToTray": True,

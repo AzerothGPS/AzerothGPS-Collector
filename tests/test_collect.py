@@ -313,3 +313,107 @@ def test_the_apps_state_carries_the_upload_note(tmp_path):
     up = app.state()["uploadNote"]
     assert up["kind"] == "warn" and up["text"].startswith("Daily upload limit: 20 a day from your connection. Trying again in ")
 
+
+# ---- the Overview's "Update available" and Update And Relaunch ----
+
+def fake_release(version="9.9.9", sums_ok=True):
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w") as z:
+        z.writestr("AzerothGPS Collector/AzerothGPS Collector.exe", b"exe")
+    blob, name = buf.getvalue(), f"AzerothGPS-Collector-{version}.zip"
+    sums = f"{hashlib.sha256(blob).hexdigest() if sums_ok else '0' * 64}  {name}\n"
+    rel = {"tag_name": "v" + version, "assets": [{"name": name, "browser_download_url": "https://x/" + name},
+                                               {"name": "SHA256SUMS", "browser_download_url": "https://x/SHA256SUMS"}]}
+
+    def get(url, limit):
+        if "api.github.com" in url:
+            return json.dumps(rel).encode()
+        return blob if url.endswith(".zip") else sums.encode()
+    return get
+
+
+def wait_for(cond, seconds=5.0):
+    import time
+    end = time.time() + seconds
+    while time.time() < end and not cond():
+        time.sleep(0.02)
+    return cond()
+
+
+def test_checks_come_every_few_hours_and_a_newer_version_stays_shown_between_them(tmp_path, monkeypatch):
+    assert U.EVERY <= 6 * 3600
+    monkeypatch.setattr(U, "REPO", "Owner/Repo")
+    config = Config(tmp_path / "app")
+    config.update(autoUpdate=False)
+    assert U.check(config, get=fake_release()) == {"state": "available", "version": "9.9.9"}
+    assert config["updateLatest"] == "9.9.9"
+    assert U.check(config, get=fake_release()) == {"state": "available", "version": "9.9.9"}  # (cached: no request)
+    config.update(updateLatest=U.VERSION)
+    assert U.check(config)["state"] == "recent"  # (this version is the newest: nothing to show)
+
+
+def test_update_and_relaunch_downloads_checks_installs_and_quits(tmp_path, monkeypatch):
+    from collector.server import App
+    monkeypatch.setattr(U, "REPO", "Owner/Repo")
+    config = Config(tmp_path / "app")
+    config.update(autoUpdate=False)
+    app = App(config)
+    app.check_updates(get=fake_release())
+    assert app.state()["update"] == {"state": "available", "version": "9.9.9"} and app.state()["updateJob"] is None
+    applied, quit_ = [], []
+    app.update_now(get=fake_release(), apply=lambda path, folder: applied.append(path) or True,
+                   later=lambda: quit_.append(1))
+    assert wait_for(lambda: quit_ == [1])
+    assert app.update_job == {"state": "installing", "version": "9.9.9"}
+    assert (applied[0] / "AzerothGPS Collector" / "AzerothGPS Collector.exe").is_file()  # (checked, unpacked)
+
+
+def test_a_download_that_fails_its_checksum_is_never_run(tmp_path, monkeypatch):
+    from collector.server import App
+    monkeypatch.setattr(U, "REPO", "Owner/Repo")
+    config = Config(tmp_path / "app")
+    app = App(config)
+    app.update_state = {"state": "available", "version": "9.9.9"}
+    applied = []
+    app.update_now(get=fake_release(sums_ok=False), apply=lambda path, folder: applied.append(path) or True,
+                   later=lambda: None)
+    assert wait_for(lambda: (app.update_job or {}).get("state") == "failed")
+    assert app.update_job["why"] == "the download didn't match its checksum" and applied == []
+
+    def offline(url, limit):
+        raise OSError("down")
+    app.update_now(get=offline, apply=lambda path, folder: True, later=lambda: None)  # (Try Again)
+    assert wait_for(lambda: (app.update_job or {}).get("why") == "no connection")
+
+
+def test_from_source_it_says_it_cant_install(tmp_path, monkeypatch):
+    from collector.server import App
+    monkeypatch.setattr(U, "REPO", "Owner/Repo")
+    app = App(Config(tmp_path / "app"))
+    app.update_now(get=fake_release(), later=lambda: None)  # (the real apply: not the built app, nothing run)
+    assert wait_for(lambda: (app.update_job or {}).get("state") == "failed")
+    assert "isn't the built app" in app.update_job["why"]
+
+
+def test_the_download_reports_its_progress(monkeypatch):
+    class Resp:
+        headers = {"Content-Length": str(600 * 1024)}
+
+        def __init__(self):
+            self.left = 600 * 1024
+
+        def read(self, n):
+            n = min(n, self.left)
+            self.left -= n
+            return b"x" * n
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *a):
+            return False
+    monkeypatch.setattr(U.urllib.request, "urlopen", lambda req, timeout=None: Resp())
+    seen = []
+    assert len(U._get("https://x/a.zip", U.MAX_ZIP, lambda done, total: seen.append((done, total)))) == 600 * 1024
+    assert seen[-1] == (600 * 1024, 600 * 1024) and len(seen) == 3
+

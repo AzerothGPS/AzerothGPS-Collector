@@ -1,12 +1,14 @@
-"""Self-update on launch.
+"""Self-update: at launch, every few hours while running, and the Overview's Update And Relaunch.
 
-At start (and once a day while running): the public repo's latest GitHub release (the API, no sign-in, nothing about
-the player sent: one request with the app's name as its user agent, the answer cached a day). A newer version than
+At start and while running (at most every EVERY seconds): the public repo's latest GitHub release (the API, no
+sign-in, nothing about the player sent: one request with the app's name as its user agent). The newest version seen is
+kept ("updateLatest"), so the Overview can say an update is available between checks. A newer version than
 this one: its zip and its SHA256SUMS downloaded into the app's folder, the zip's SHA-256 checked against the sums
 (the app isn't code-signed: the checksum is the check), unpacked beside the running app; then a small updater (a .cmd, since a
 running .exe can't replace itself) waits for the app to quit, moves the running folder aside as the previous version,
 moves the new one in and starts it; if the new one doesn't start, the previous version comes back. "Check for
-Updates" and the auto-update switch (on by default) in Settings.
+Updates" and the auto-update switch (on by default) in Settings; with the switch off a newer version is only shown
+(the Overview's badge), and its Update And Relaunch button downloads, checks and runs it the same way (prepare).
 
 Installed with the Setup exe (an uninstaller, unins000.exe, beside the app): the release's Setup exe instead, checked
 against the same SHA256SUMS and run silently (/VERYSILENT ... /RELAUNCH=1). It closes the app, installs over it and
@@ -36,7 +38,7 @@ from . import APP_NAME, VERSION
 
 DEFAULT_REPO = "AzerothGPS/AzerothGPS-Collector"
 REPO = os.environ.get("AGPS_COLLECTOR_REPO", DEFAULT_REPO).strip()
-EVERY = 24 * 3600
+EVERY = 3 * 3600
 MAX_ZIP = 300 * 1024 * 1024
 ASSET = re.compile(r"^AzerothGPS[-_ ]Collector[-_ ]v?(\d+(?:\.\d+)*)\.zip$", re.I)
 SETUP = re.compile(r"^AzerothGPS[-_ ]Collector[-_ ]Setup[-_ ]v?(\d+(?:\.\d+)*)\.exe$", re.I)
@@ -53,11 +55,24 @@ def vtuple(v: str) -> tuple:
     return tuple(int(x) for x in re.findall(r"\d+", v or "0"))
 
 
-def _get(url: str, limit: int) -> bytes:
+def _get(url: str, limit: int, progress=None) -> bytes:
+    """`progress(done, total)` as it comes in (total: the size the server gave, or 0)."""
     req = urllib.request.Request(url, headers={"User-Agent": f"{APP_NAME.replace(' ', '-')}/{VERSION}",
                                                "Accept": "application/vnd.github+json"})
     with urllib.request.urlopen(req, timeout=30) as r:
-        data = r.read(limit + 1)
+        if progress is None:
+            data = r.read(limit + 1)
+        else:
+            total = int(r.headers.get("Content-Length") or 0)
+            parts, done = [], 0
+            while done <= limit:
+                part = r.read(256 * 1024)
+                if not part:
+                    break
+                parts.append(part)
+                done += len(part)
+                progress(done, total)
+            data = b"".join(parts)
     if len(data) > limit:
         raise ValueError("too big")
     return data
@@ -253,6 +268,9 @@ def check(config, force: bool = False, get=_get) -> dict:
         staged = pending(config.folder)
         if staged:
             return {"state": "ready", "version": staged.name, "path": str(staged)}
+        seen = str(config["updateLatest"] or "")
+        if seen and vtuple(seen) > vtuple(VERSION):  # (found by an earlier check, not installed yet)
+            return {"state": "available", "version": seen}
         return {"state": "recent"}
     try:
         rel = latest(get)
@@ -260,7 +278,7 @@ def check(config, force: bool = False, get=_get) -> dict:
         return {"state": "failed", "why": f"GitHub answered {e.code}"}
     except (OSError, ValueError) as e:
         return {"state": "failed", "why": "no connection" if isinstance(e, OSError) else type(e).__name__}
-    config.update(updateCheckedAt=time.time())
+    config.update(updateCheckedAt=time.time(), updateLatest=rel["version"] if rel else "")
     if not rel:
         return {"state": "current"}
     setup = installed()
@@ -270,3 +288,13 @@ def check(config, force: bool = False, get=_get) -> dict:
     if not staged:
         return {"state": "failed", "why": "the download didn't match its checksum"}
     return {"state": "ready", "version": rel["version"], "path": str(staged)}
+
+
+def prepare(config, get=_get) -> dict:
+    """Update And Relaunch: the newer version downloaded and checked against SHA256SUMS (as check does), or the one
+    already staged. {state: "ready" (with path), "failed" (with why), "current", or "available" (it can't be used:
+    an installed copy and a release without a Setup exe)}."""
+    staged = pending(config.folder)
+    if staged:
+        return {"state": "ready", "version": staged.name, "path": str(staged)}
+    return check(config, force=True, get=get)

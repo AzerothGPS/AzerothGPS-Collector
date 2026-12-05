@@ -92,6 +92,7 @@
       available: "Version " + u.version + " is out.", ready: "Version " + u.version + " is ready: restart the app.",
       failed: "The check didn't work (" + (u.why || "") + ")."
     }[u.state] || "";
+    updateBadge(s);
     var up = s.uploadNote;
     if (s.note) note(s.note);
     else note(up ? up.text : "", up && up.kind);
@@ -99,6 +100,34 @@
       if (up) sendNote(up.text, up.kind);
       else { sendNote("", ""); sendNoteLive = false; }
     }
+  }
+
+  // The Overview's update badge: a newer release (Update And Relaunch), its download and install (yellow), a failure
+  // (red, Try Again). Nothing when this version is the newest.
+  function updateBadge(s) {
+    var u = s.update || {}, job = s.updateJob, text = "", cls = "", button = "";
+    if (job && job.state === "downloading") {
+      text = "Downloading " + job.version + (job.pct != null ? ": " + job.pct + "%" : "...");
+      cls = "busy";
+    } else if (job && job.state === "checking") {
+      text = "Checking the download...";
+      cls = "busy";
+    } else if (job && job.state === "installing") {
+      text = "Installing " + job.version + ". The app restarts in a moment.";
+      cls = "busy";
+    } else if (job && job.state === "failed") {
+      text = "The update didn't work: " + job.why + ".";
+      cls = "failed";
+      button = "Try Again";
+    } else if ((u.state === "available" || u.state === "ready") && u.version) {
+      text = "Update available: " + u.version;
+      button = "Update And Relaunch";
+    }
+    $("update-badge").hidden = !text;
+    $("update-badge").className = "update-badge" + (cls ? " " + cls : "");
+    $("update-text").textContent = text;
+    $("update-now").hidden = !button;
+    $("update-now").textContent = button;
   }
 
   function note(text, kind) {
@@ -132,6 +161,10 @@
       else sendNote(e ? "It didn't go (" + e.code + ")." : "Nothing new to send.", e ? "error" : "");
       show(s);
     });
+  });
+  $("update-now").addEventListener("click", function () {
+    this.disabled = true;
+    api("/api/update-now", {}).then(function (s) { $("update-now").disabled = false; show(s); });
   });
   $("check-update").addEventListener("click", function () { api("/api/update", {}).then(show); });
 

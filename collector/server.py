@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import mimetypes
+import os
 import re
 import secrets
 import threading
@@ -17,6 +18,7 @@ from .config import Config
 
 UI_DIR = Path(__file__).resolve().parent / "ui"
 TICK = 30  # seconds between looks at the saved file
+UPDATE_TICK = 30 * 60  # seconds between update checks while running (each one asks GitHub at most every selfupdate.EVERY)
 
 
 class App:
@@ -31,6 +33,8 @@ class App:
             self.game = found[0] if found else None
         self.collected, self.read_at, self.note = {}, None, ""
         self.update_state = {"state": "off"}
+        self.update_job = None  # (Update And Relaunch: {state: downloading/checking/installing/failed, version, ...})
+        self.quit_app = lambda: os._exit(0)  # (the window's Quit, once it's open: __main__)
         self.show_window = None  # (the window's hooks, once it's open: __main__)
         self.has_tray = lambda: False
         self.start_waiter = None  # (the app as installed: "When WoW Forever starts" starts its helper now: __main__)
@@ -73,6 +77,58 @@ class App:
                 pass
             self.stop.wait(TICK)
 
+    def check_updates(self, get=None) -> None:
+        """The check while running: an update found shows on the Overview (and is staged when auto-update is on)."""
+        if self.update_job and self.update_job.get("state") != "failed":
+            return
+        st = selfupdate.check(self.config, get=get or selfupdate._get)
+        if st.get("state") != "recent":
+            self.update_state = st
+
+    def run_update_checks(self) -> None:
+        while not self.stop.wait(UPDATE_TICK):
+            try:
+                self.check_updates()
+            except Exception:  # noqa: BLE001
+                pass
+
+    def update_now(self, get=None, apply=None, later=None) -> None:
+        """Update And Relaunch, on a thread of its own: download, check, install, quit (the new version starts)."""
+        if self.update_job and self.update_job.get("state") != "failed":
+            return
+        version = (self.update_state or {}).get("version") or ""
+        job = self.update_job = {"state": "downloading", "version": version, "pct": None}
+
+        def progress(done, total):
+            if total > 1024 * 1024:  # (the Setup exe or the zip, not the small files)
+                job["pct"] = min(100, int(done * 100 / total))
+                if done >= total:
+                    job["state"] = "checking"
+
+        fetch = get or (lambda url, limit: selfupdate._get(url, limit, progress))
+
+        def run():
+            try:
+                st = selfupdate.prepare(self.config, fetch)
+            except Exception as e:  # noqa: BLE001 - shown in the badge
+                st = {"state": "failed", "why": "no connection" if isinstance(e, OSError) else type(e).__name__}
+            if st.get("state") == "current":
+                self.update_job, self.update_state = None, st
+                return
+            if st.get("state") != "ready":
+                why = st.get("why") or "the release has no installer yet"
+                self.update_job = {"state": "failed", "version": version, "why": why}
+                return
+            self.update_state = st
+            self.update_job = {"state": "installing", "version": st["version"]}
+            if (apply or selfupdate.apply)(Path(st["path"]), self.config.folder):
+                (later or (lambda: threading.Timer(1.5, self.quit_app).start()))()
+            else:
+                self.update_job = {"state": "failed", "version": st["version"],
+                                   "why": "this copy can't install updates (it isn't the built app)"}
+
+        threading.Thread(target=run, daemon=True).start()
+
     def state(self) -> dict:
         return {"app": APP_NAME, "version": VERSION, "game": str(self.game) if self.game else None,
                 "accounts": collect.accounts(self.game), "account": self.account(),
@@ -80,6 +136,7 @@ class App:
                 "credit": self.config["credit"], "autoUpdate": self.config["autoUpdate"],
                 "overview": collect.overview(self.collected, self.sender), "readAt": self.read_at,
                 "log": list(reversed(self.sender.state["log"][-50:])), "note": self.note, "update": self.update_state,
+                "updateJob": self.update_job,
                 "uploadNote": collect.upload_note(self.sender.failed, time.time(),
                                                   self.config["autoUpload"] and not self.config["paused"]),
                 "startMode": self.start_mode(), "tray": bool(self.has_tray())}
@@ -129,6 +186,9 @@ class App:
             return {"entry": entry, **self.state()}
         if path == "/api/delete" and isinstance(body.get("id"), str):
             return {"result": self.sender.delete(body["id"]), **self.state()}
+        if path == "/api/update-now":  # (the Overview's Update And Relaunch)
+            self.update_now()
+            return self.state()
         if path == "/api/update":  # (Check for Updates)
             self.update_state = selfupdate.check(self.config, force=True)
             return self.state()
@@ -202,4 +262,5 @@ def serve(app: App, port: int = 0):
     port_ref[0] = httpd.server_address[1]
     threading.Thread(target=httpd.serve_forever, daemon=True).start()
     threading.Thread(target=app.run_scheduler, daemon=True).start()
+    threading.Thread(target=app.run_update_checks, daemon=True).start()
     return httpd, f"http://127.0.0.1:{port_ref[0]}/#{token}"
