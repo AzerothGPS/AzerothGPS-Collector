@@ -15,6 +15,7 @@
   --gold-hi: #ffe08a;
   --ok: #86d493;
   --bad: #f2917f;
+  --warn: #ffd24a;  /* (a limit to wait out: amber, a warning; real failures stay --bad) */
   --r: 12px;
 }
 * { box-sizing: border-box; }
@@ -88,6 +89,7 @@ h3 .dim { font-weight: 400; font-size: 14px; }
   backdrop-filter: blur(10px); margin-bottom: 14px; }
 .note { border: 1px solid rgba(242, 145, 127, .35); background: rgba(242, 145, 127, .07); color: #f3c9c0; border-radius: 10px;
   padding: 10px 14px; margin: 0 0 14px; }
+.note.warn { border-color: rgba(255, 210, 74, .45); background: rgba(255, 210, 74, .09); color: #ffe7a3; }
 .row { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; margin: 12px 0 0; }
 .field { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; margin-top: 14px; }
 .field label { color: var(--dim); }
@@ -138,5 +140,7 @@ td { text-align: left; padding: 8px 6px; border-top: 1px solid var(--edge); colo
 td:first-child { color: var(--text); }
 td:last-child { text-align: right; }
 td.err { color: var(--bad); }
+td.warn, #send-note.warn { color: var(--warn); }
+#send-note.err { color: var(--bad); }
 .empty-state { color: var(--faint); padding: 26px 0; text-align: center; margin: 0; }
 

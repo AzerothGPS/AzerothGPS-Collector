@@ -55,7 +55,7 @@ class App:
         p = self.path()
         if p and p.is_file() and collect.steady(p):
             try:
-                self.collected, self.read_at = collect.read(p), time.time()
+                self.collected, self.read_at, self.note = collect.read(p), time.time(), ""
             except Exception as e:  # noqa: BLE001 - shown, not a crash
                 self.note = f"Couldn't read the saved file: {type(e).__name__}"
 
@@ -63,9 +63,7 @@ class App:
         with self.lock:
             self.refresh()
             if self.config["autoUpload"] and not self.config["paused"] and self.collected:
-                entry = self.sender.upload(self.collected, self.config["credit"], self.config["install"])
-                if entry and not entry.get("ok"):
-                    self.note = f"Upload failed ({entry.get('code')}): tried again soon."
+                self.sender.upload(self.collected, self.config["credit"], self.config["install"])
 
     def run_scheduler(self) -> None:
         while not self.stop.is_set():
@@ -82,6 +80,8 @@ class App:
                 "credit": self.config["credit"], "autoUpdate": self.config["autoUpdate"],
                 "overview": collect.overview(self.collected, self.sender), "readAt": self.read_at,
                 "log": list(reversed(self.sender.state["log"][-50:])), "note": self.note, "update": self.update_state,
+                "uploadNote": collect.upload_note(self.sender.failed, time.time(),
+                                                  self.config["autoUpload"] and not self.config["paused"]),
                 "startMode": self.start_mode(), "tray": bool(self.has_tray())}
 
     def handle(self, method: str, path: str, body: dict):

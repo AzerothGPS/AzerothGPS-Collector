@@ -17,6 +17,14 @@
     return d.toLocaleDateString() + " " + d.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
   }
 
+  // A failed upload's note (the app's own uploadNote): "warn" (the site's upload limit) is yellow, "error" red.
+  var LIMIT_LOG = { hour: "slowed: hourly limit", day: "slowed: daily limit", site: "slowed: site's daily limit" };
+  var sendNoteLive = false;  // (the send note shows the upload note: kept current on each poll)
+  function sendNote(text, kind) {
+    $("send-note").textContent = text;
+    $("send-note").className = kind === "warn" ? "warn" : kind === "error" ? "err" : "dim";
+  }
+
   function show(s) {
     if (!s || s.error) { note(s ? s.error : ""); return; }
     var o = s.overview || {};
@@ -59,10 +67,12 @@
     $("log-empty").hidden = (s.log || []).length > 0;
     (s.log || []).forEach(function (e) {
       var tr = document.createElement("tr");
-      [when(e.at), e.ok ? e.records : "failed: " + (e.code || ""), e.ok ? e.reports : "", e.id || ""].forEach(function (v, i) {
+      var slowed = !e.ok && e.code === "slow-down";
+      var what = e.ok ? e.records : slowed ? (LIMIT_LOG[e.limit] || "slowed down") : "failed: " + (e.code || "");
+      [when(e.at), what, e.ok ? e.reports : "", e.id || ""].forEach(function (v, i) {
         var td = document.createElement("td");
         td.textContent = String(v);
-        if (i === 1 && !e.ok) td.className = "err";
+        if (i === 1 && !e.ok) td.className = slowed ? "warn" : "err";
         tr.appendChild(td);
       });
       var td = document.createElement("td");
@@ -82,11 +92,18 @@
       available: "Version " + u.version + " is out.", ready: "Version " + u.version + " is ready: restart the app.",
       failed: "The check didn't work (" + (u.why || "") + ")."
     }[u.state] || "";
-    note(s.note || "");
+    var up = s.uploadNote;
+    if (s.note) note(s.note);
+    else note(up ? up.text : "", up && up.kind);
+    if (sendNoteLive) {
+      if (up) sendNote(up.text, up.kind);
+      else { sendNote("", ""); sendNoteLive = false; }
+    }
   }
 
-  function note(text) {
+  function note(text, kind) {
     $("note").textContent = text;
+    $("note").className = "note" + (kind === "warn" ? " warn" : "");
     $("note").hidden = !text;
   }
 
@@ -106,10 +123,13 @@
   $("start-mode").addEventListener("change", function () { set({ startMode: this.value }); });
   $("game-save").addEventListener("click", function () { set({ game: $("game").value }); });
   $("send-now").addEventListener("click", function () {
-    $("send-note").textContent = "Sending...";
+    sendNoteLive = false;
+    sendNote("Sending...", "");
     api("/api/send", {}).then(function (s) {
-      var e = s.entry;
-      $("send-note").textContent = !e ? "Nothing new to send." : e.ok ? "Sent." : "It didn't go (" + e.code + "): tried again soon.";
+      var e = s.entry, up = s.uploadNote;
+      if (e && e.ok) sendNote("Sent.", "");
+      else if (up) { sendNote(up.text, up.kind); sendNoteLive = true; }  // (failed, or still waiting out a limit)
+      else sendNote(e ? "It didn't go (" + e.code + ")." : "Nothing new to send.", e ? "error" : "");
       show(s);
     });
   });

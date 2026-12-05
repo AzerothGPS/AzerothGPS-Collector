@@ -6,7 +6,8 @@ the objects, the rares and bosses, the portal links, the route flips, the Report
 Sent: the records packed exactly as the addon packs a hand-off and as the website's upload page does, with the reports,
 to azerothgps.com/api/collect, in batches of at most BATCH records; what was sent is remembered by each record's
 key, last-seen time and count, so only new or changed records go again. A failed upload waits RETRY_AFTER seconds,
-doubling each time (at most an hour). Every upload is logged with its submission id (deletable from the app). Nothing
+doubling each time (at most an hour); when the site says to slow down it names its limit and when it clears
+("retry_after"), and that wait is used instead. Every upload is logged with its submission id (deletable from the app). Nothing
 about the player: no account or character names, the anonymous install id and an opt-in credit name only.
 """
 
@@ -28,6 +29,9 @@ HEADER2 = "AGPSC2\n"  # (NPC records and the typed ones: TYPES)
 BATCH = 400
 STEADY = 10
 RETRY_AFTER = 60
+LONGEST_WAIT = 2 * 86400  # (a server's retry_after is trusted up to this)
+# The site's upload limits (lambda/report.py on the website: COLLECT_PER_HOUR, COLLECT_PER_DAY), for a reply without "max"
+DEFAULT_MAX = {"hour": 6, "day": 20}
 TIMEOUT = 20
 
 
@@ -181,6 +185,7 @@ class Sender:
         self.state.setdefault("reports", [])
         self.state.setdefault("log", [])
         self.retry_at, self.backoff = 0.0, RETRY_AFTER
+        self.failed = None  # (the last failed upload's log entry, until one goes: the app's note)
 
     def save(self) -> None:
         self.path.parent.mkdir(parents=True, exist_ok=True)
@@ -204,11 +209,12 @@ class Sender:
 
     def upload(self, collected: dict, credit: str, install: str, now: float | None = None, post=None) -> dict | None:
         """One batch sent; its log entry, or None (nothing to send, or waiting after a failure)."""
-        now = now or time.time()
+        now = time.time() if now is None else now
         if now < self.retry_at:
             return None
         recs, reps = self.pending(collected)
         if not recs and not reps:
+            self.failed = None
             return None
         recs, reps = recs[:BATCH], reps[:20]
         head = HEADER2 if any("_t" in r or r.get("t") == "n" for r in recs) else HEADER
@@ -223,10 +229,19 @@ class Sender:
         except OSError as e:
             res = {"ok": False, "code": f"network: {type(e).__name__}"}
         if not res.get("ok"):
-            self.retry_at, self.backoff = now + self.backoff, min(self.backoff * 2, 3600)
             entry = {"at": now, "ok": False, "code": res.get("code") or "error"}
+            wait = server_wait(res)
+            if wait is None:
+                wait, self.backoff = self.backoff, min(self.backoff * 2, 3600)
+            if entry["code"] == "slow-down":
+                if res.get("limit") in ("hour", "day", "site"):
+                    entry["limit"] = res["limit"]
+                if isinstance(res.get("max"), int) and not isinstance(res.get("max"), bool) and res["max"] > 0:
+                    entry["max"] = res["max"]
+            self.retry_at = entry["retry_at"] = now + wait
+            self.failed = entry
         else:
-            self.retry_at, self.backoff = 0.0, RETRY_AFTER
+            self.retry_at, self.backoff, self.failed = 0.0, RETRY_AFTER, None
             for r in recs:
                 self.state["records"][f"{r['_t']}:{r['_k']}" if "_t" in r else sent_key(r)] = sent_mark(r)
             self.state["reports"] += [self._report_key(r) for r in reps]
@@ -243,6 +258,44 @@ class Sender:
                     e["deleted"] = True
             self.save()
         return res
+
+
+def server_wait(res: dict) -> float | None:
+    """The seconds the site asked to wait (its 429's "retry_after"), or None to use the app's own backoff."""
+    w = res.get("retry_after")
+    if isinstance(w, bool) or not isinstance(w, (int, float)) or not w > 0:
+        return None
+    return float(min(w, LONGEST_WAIT))
+
+
+def wait_text(seconds: float) -> str:
+    """ "23 min", "5 h", "1 h 30 min"; whole minutes, rounded up."""
+    mins = max(1, -(-int(seconds) // 60))
+    if mins < 60:
+        return f"{mins} min"
+    h, m = divmod(mins, 60)
+    return f"{h} h" + (f" {m} min" if m else "")
+
+
+def upload_note(entry: dict | None, now: float | None = None, auto: bool = True) -> dict | None:
+    """The note for a failed upload, saying which wait is in effect: {"kind": "warn" (the site's limit: yellow) or
+    "error" (anything else: red), "text": ...}; None when the last upload went. `auto`: the app sends by itself (else
+    the wait is for Send Now)."""
+    if not entry or entry.get("ok"):
+        return None
+    left = (entry.get("retry_at") or 0) - (time.time() if now is None else now)
+    if auto:
+        again = f"Trying again in {wait_text(left)}." if left > 0 else "Trying again shortly."
+    else:
+        again = f"Send Now works again in {wait_text(left)}." if left > 0 else "Send Now can try again."
+    if entry.get("code") != "slow-down":
+        return {"kind": "error", "text": f"Upload failed ({entry.get('code')}). {again}"}
+    limit = entry.get("limit")
+    most = entry.get("max") or DEFAULT_MAX.get(limit)
+    text = {"hour": f"Upload limit: {most} an hour from your connection.",
+            "day": f"Daily upload limit: {most} a day from your connection.",
+            "site": "The site's daily upload limit is full."}.get(limit, "Server asked to slow down.")
+    return {"kind": "warn", "text": f"{text} {again}"}
 
 
 def http_post(path: str, body: dict) -> dict:
@@ -262,6 +315,9 @@ def http_post(path: str, body: dict) -> dict:
             res = {}
         if not isinstance(res, dict) or "code" not in res:
             res = {"ok": False, "code": f"http {e.code}"}
+        header = ((e.headers.get("Retry-After") if e.headers else None) or "").strip()
+        if "retry_after" not in res and header.isdigit():
+            res["retry_after"] = int(header)
         return res
 
 
