@@ -81,6 +81,12 @@ body.framed .brand { app-region: drag; -webkit-app-region: drag; }
 .page { display: none; max-width: 1180px; }
 .page.on { display: block; }
 h1 { margin: 0 0 4px; font-size: 27px; font-weight: 600; letter-spacing: .2px; }
+.page-head { display: flex; align-items: center; justify-content: space-between; gap: 14px; flex-wrap: wrap; }
+.update-badge { display: inline-flex; align-items: center; gap: 10px; padding: 6px 8px 6px 14px; border-radius: 999px;
+  border: 1px solid var(--edge-gold); background: rgba(242, 193, 78, .08); color: var(--gold-hi); font-size: 13px; }
+.update-badge.busy { padding-right: 14px; border-color: rgba(255, 210, 74, .45); background: rgba(255, 210, 74, .09);
+  color: #ffe7a3; }
+.update-badge.failed { border-color: rgba(242, 145, 127, .45); background: rgba(242, 145, 127, .08); color: #f3c9c0; }
 .lead { margin: 0 0 22px; color: var(--dim); font-size: 14.5px; max-width: 760px; }
 h2 { margin: 26px 0 12px; font-size: 13px; font-weight: 600; letter-spacing: 1.6px; text-transform: uppercase; color: var(--gold); }
 h3 { margin: 0 0 10px; font-size: 16px; font-weight: 600; }
