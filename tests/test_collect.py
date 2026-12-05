@@ -226,3 +226,90 @@ def test_npc_sightings_with_their_place_are_packed_typed_as_the_addon_does(tmp_p
     assert "yx,0,8c,b4,,a,5,u,1,2,1,Keldric" in items
     assert s.upload(got, "", "x", now=101, post=ok) is None  # (nothing new)
     assert C.overview(got, s)["npcs"] == 2
+
+
+# ---- the site's upload limits: which one, and the wait it asked for ----
+
+def slowed(**extra):
+    return lambda path, body: dict({"ok": False, "code": "slow-down"}, **extra)
+
+
+def test_the_sites_retry_after_is_the_wait_and_the_note_names_the_limit(tmp_path):
+    got = C.read(C.saved_file(game(tmp_path), "ACCT"))
+    s = C.Sender(tmp_path / "app")
+    ok = lambda path, body: {"ok": True, "id": "a" * 32}  # noqa: E731
+    e = s.upload(got, "", "x", now=1000, post=slowed(limit="hour", max=6, retry_after=1380))
+    assert (e["code"], e["limit"], e["max"], e["retry_at"]) == ("slow-down", "hour", 6, 2380)
+    assert s.backoff == C.RETRY_AFTER  # (the app's own backoff is the fallback only)
+    assert s.upload(got, "", "x", now=2379, post=ok) is None  # (still waiting)
+    assert C.upload_note(s.failed, now=1000) == {
+        "kind": "warn", "text": "Upload limit: 6 an hour from your connection. Trying again in 23 min."}
+    assert C.upload_note(s.failed, now=2300)["text"].endswith("Trying again in 2 min.")  # (counts down)
+    assert C.upload_note(s.failed, now=2400)["text"].endswith("Trying again shortly.")
+    assert s.upload(got, "", "x", now=2380, post=ok)["ok"]
+    assert s.failed is None and C.upload_note(s.failed) is None
+
+
+def test_the_day_site_and_old_server_notes(tmp_path):
+    got = C.read(C.saved_file(game(tmp_path), "ACCT"))
+    s = C.Sender(tmp_path / "app")
+    s.upload(got, "", "x", now=0, post=slowed(limit="day", max=20, retry_after=5 * 3600))
+    assert C.upload_note(s.failed, now=0) == {
+        "kind": "warn", "text": "Daily upload limit: 20 a day from your connection. Trying again in 5 h."}
+    s.retry_at = 0
+    s.upload(got, "", "x", now=0, post=slowed(limit="site", max=2000, retry_after=3 * 3600))
+    assert C.upload_note(s.failed, now=0)["text"] == "The site's daily upload limit is full. Trying again in 3 h."
+    s.retry_at = 0
+    s.backoff = 240
+    s.upload(got, "", "x", now=0, post=slowed())  # (an old server: no limit, no retry_after)
+    assert s.retry_at == 240 and s.backoff == 480
+    assert C.upload_note(s.failed, now=0) == {"kind": "warn",
+                                               "text": "Server asked to slow down. Trying again in 4 min."}
+    s.retry_at = 0
+    s.upload(got, "", "x", now=0, post=slowed(limit="hour", retry_after=600))  # (no "max": the site's own 6)
+    assert C.upload_note(s.failed, now=0)["text"] == "Upload limit: 6 an hour from your connection. Trying again in 10 min."
+    assert C.upload_note(s.failed, now=0, auto=False)["text"] == (
+        "Upload limit: 6 an hour from your connection. Send Now works again in 10 min.")
+
+
+def test_a_real_failure_stays_an_error(tmp_path):
+    got = C.read(C.saved_file(game(tmp_path), "ACCT"))
+    s = C.Sender(tmp_path / "app")
+    s.upload(got, "", "x", now=0, post=lambda path, body: {"ok": False, "code": "server"})
+    assert C.upload_note(s.failed, now=0) == {"kind": "error", "text": "Upload failed (server). Trying again in 1 min."}
+    assert s.backoff == 2 * C.RETRY_AFTER
+
+
+def test_a_strange_retry_after_falls_back_to_the_backoff():
+    for bad in (None, True, 0, -5, "60", float("nan")):
+        assert C.server_wait({"retry_after": bad}) is None, bad
+    assert C.server_wait({"retry_after": 10 ** 9}) == C.LONGEST_WAIT
+    assert C.server_wait({"retry_after": 90}) == 90.0
+
+
+def test_wait_text():
+    assert [C.wait_text(t) for t in (1, 59, 60, 61, 1380, 3599, 3600, 5400, 5 * 3600, 86399)] == [
+        "1 min", "1 min", "1 min", "2 min", "23 min", "1 h", "1 h", "1 h 30 min", "5 h", "24 h"]
+
+
+def test_the_retry_after_header_counts_when_the_body_has_none(monkeypatch):
+    import email.message
+    import urllib.error
+
+    def refuse(req, timeout=None):
+        headers = email.message.Message()
+        headers["Retry-After"] = "120"
+        raise urllib.error.HTTPError(req.full_url, 429, "Too Many Requests", headers,
+                                     io.BytesIO(b'{"ok": false, "code": "slow-down"}'))
+    monkeypatch.setattr(C.urllib.request, "urlopen", refuse)
+    assert C.http_post("/api/collect", {}) == {"ok": False, "code": "slow-down", "retry_after": 120}
+
+
+def test_the_apps_state_carries_the_upload_note(tmp_path):
+    from collector.server import App
+    app = App(Config(tmp_path))
+    assert app.state()["uploadNote"] is None
+    app.sender.failed = {"ok": False, "code": "slow-down", "limit": "day", "max": 20, "retry_at": 4e9}
+    up = app.state()["uploadNote"]
+    assert up["kind"] == "warn" and up["text"].startswith("Daily upload limit: 20 a day from your connection. Trying again in ")
+
