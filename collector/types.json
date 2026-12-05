@@ -1,0 +1,142 @@
+{
+ "note": "The data volunteers record types, field by field (name:kind, ? may be empty). k a word, n a whole number >= 0, i a whole number, c a coordinate or height in tenths, p a precision 1-100, l a level -1..200, s a name, g a route first legs, q a list of whole numbers. legacy: the field count an older addon sends. Kept in step with the AzerothGPS addon.",
+ "types": {
+  "n": {
+   "table": "records",
+   "fields": [
+    "id:n",
+    "cont:i",
+    "x:c",
+    "y:c",
+    "z:c?",
+    "zsrc:k?",
+    "io:k?",
+    "prec:p",
+    "map:n?",
+    "react:n?",
+    "level:l?",
+    "first:n",
+    "last:n",
+    "n:n",
+    "name:s",
+    "zone:s?",
+    "sub:s?",
+    "fg:k?",
+    "pf:k?"
+   ],
+   "legacy": 17
+  },
+  "o": {
+   "table": "objects",
+   "fields": [
+    "kind:k",
+    "oid:n?",
+    "cont:i",
+    "x:c?",
+    "y:c?",
+    "z:c?",
+    "prec:p",
+    "map:n?",
+    "first:n",
+    "last:n",
+    "n:n",
+    "name:s",
+    "sub:s?"
+   ]
+  },
+  "u": {
+   "table": "notable",
+   "fields": [
+    "kind:k",
+    "id:n",
+    "cont:i",
+    "x:c?",
+    "y:c?",
+    "z:c?",
+    "prec:p",
+    "map:n?",
+    "level:l?",
+    "cls:k?",
+    "ex:n?",
+    "first:n",
+    "last:n",
+    "n:n",
+    "name:s",
+    "sub:s?"
+   ]
+  },
+  "l": {
+   "table": "links",
+   "fields": [
+    "kind:k",
+    "c1:i",
+    "x1:c?",
+    "y1:c?",
+    "z1:c?",
+    "m1:n?",
+    "c2:i",
+    "x2:c?",
+    "y2:c?",
+    "z2:c?",
+    "m2:n?",
+    "first:n",
+    "last:n",
+    "n:n",
+    "name:s?"
+   ]
+  },
+  "f": {
+   "table": "flips",
+   "fields": [
+    "cont:i",
+    "x:c",
+    "y:c",
+    "z:c?",
+    "map:n?",
+    "zb:c?",
+    "za:c?",
+    "dc:i?",
+    "dx:c?",
+    "dy:c?",
+    "dz:c?",
+    "why:k",
+    "first:n",
+    "last:n",
+    "n:n",
+    "legs:g?",
+    "sub:s?"
+   ]
+  },
+  "i": {
+   "table": "npcinfo",
+   "fields": [
+    "id:n",
+    "name:s",
+    "title:s?",
+    "fg:k?",
+    "svc:k?",
+    "tk:k?",
+    "node:n?",
+    "qo:q?",
+    "qt:q?",
+    "lmin:l?",
+    "lmax:l?",
+    "ctype:s?",
+    "first:n",
+    "last:n",
+    "n:n"
+   ]
+  },
+  "v": {
+   "table": "vendors",
+   "fields": [
+    "id:n",
+    "name:s",
+    "items:q",
+    "first:n",
+    "last:n",
+    "n:n"
+   ]
+  }
+ }
+}
