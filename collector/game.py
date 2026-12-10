@@ -1,7 +1,7 @@
 """The WoW Forever folder: finding it, its accounts, the AzerothGPS addons' saved files, and whether WoW runs.
 
 The game folder is the client's own folder (`...\\World of Warcraft\\_forever_`), the one with `WTF` and
-`Interface`. Nothing here writes to it.
+`Interface`. Nothing here writes to it (seen.py writes AzerothGPS's CollectorSeen.lua, and only that).
 """
 
 from __future__ import annotations

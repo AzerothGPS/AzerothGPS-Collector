@@ -12,7 +12,7 @@ import traceback
 
 # Every module of the app (tests/test_collect.py checks this list against the collector folder), and what the window
 # needs.
-MODULES = ("collect", "config", "game", "instance", "luaparse", "procs", "selfupdate", "server", "startup",
+MODULES = ("collect", "config", "game", "instance", "luaparse", "procs", "seen", "selfupdate", "server", "startup",
            "selftest", "waiter", "window", "winframe", "__main__")
 WINDOW = ("webview", "webview.platforms.winforms")
 

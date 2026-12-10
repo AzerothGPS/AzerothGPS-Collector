@@ -13,7 +13,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import urlparse
 
-from . import APP_NAME, VERSION, collect, game, selfupdate, startup
+from . import APP_NAME, VERSION, collect, game, seen, selfupdate, startup
 from .config import Config
 
 UI_DIR = Path(__file__).resolve().parent / "ui"
@@ -67,7 +67,27 @@ class App:
         with self.lock:
             self.refresh()
             if self.config["autoUpload"] and not self.config["paused"] and self.collected:
-                self.sender.upload(self.collected, self.config["credit"], self.config["install"])
+                self.upload()
+
+    def upload(self) -> dict | None:
+        """One batch sent (Sender.upload); when it went, AzerothGPS is told (seen.py's CollectorSeen.lua)."""
+        entry = self.sender.upload(self.collected, self.config["credit"], self.config["install"])
+        if entry and entry.get("ok"):
+            try:
+                seen.tell_addon(self.known_games(), self.collected, self.sender.state["records"], entry["at"],
+                                self.config.folder)
+            except Exception as e:  # noqa: BLE001 - never stops the uploads
+                seen.log(self.config.folder, f"couldn't tell AzerothGPS: {type(e).__name__}: {e}")
+        return entry
+
+    def known_games(self) -> list:
+        """The game folder set in the app, then every other WoW Forever folder found on this PC."""
+        found = []
+        try:
+            found = game.find_game_dirs()
+        except OSError:
+            pass
+        return [self.game, *found]
 
     def run_scheduler(self) -> None:
         while not self.stop.is_set():
@@ -182,7 +202,7 @@ class App:
             return {"ok": False}
         if path == "/api/send":  # (Send Now: one batch, whatever the switch)
             self.refresh()
-            entry = self.sender.upload(self.collected, self.config["credit"], self.config["install"])
+            entry = self.upload()
             return {"entry": entry, **self.state()}
         if path == "/api/delete" and isinstance(body.get("id"), str):
             return {"result": self.sender.delete(body["id"]), **self.state()}

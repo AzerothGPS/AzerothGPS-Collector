@@ -10,7 +10,9 @@ sends what your game collected to azerothgps.com by itself, so you don't have to
   chat, guild, realm, items or finds. An anonymous install id (random, made on first start) and, only if you type one,
   a name to thank on the website.
 - **Reads only** the collected part of AzerothGPS's saved file (`WTF\Account\<account>\SavedVariables\AzerothGPS.lua`),
-  and only when the game isn't writing it. It never changes anything in your game folder.
+  and only when the game isn't writing it. In your game folder it writes only one small file,
+  `Interface\AddOns\AzerothGPS\CollectorSeen.lua`, after each upload: AzerothGPS (1.4.10 and up) then knows your
+  data was sent, skips the upload reminder and lets go of what's been sent. It never changes your saved files.
 - **Every upload is listed** with its id and a Delete button (or delete one on azerothgps.com/contribute).
 - **Starts with WoW Forever**: a small helper waits at sign-in and starts the app in the tray when the game starts.
   Settings > Start the app: When WoW Forever starts (the default), When Windows starts, or Off. Closing the window
