@@ -137,6 +137,27 @@
     "last:n",
     "n:n"
    ]
+  },
+  "g": {
+   "table": "guidenpcs",
+   "fields": [
+    "kind:k",
+    "id:n?",
+    "cont:i",
+    "x:c",
+    "y:c",
+    "map:n?",
+    "nx:c?",
+    "ny:c?",
+    "nz:c?",
+    "prec:p?",
+    "first:n",
+    "last:n",
+    "n:n",
+    "name:s",
+    "guide:k?",
+    "sub:s?"
+   ]
   }
  }
 }

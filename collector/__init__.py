@@ -7,4 +7,4 @@ is sent: no account or character names, an anonymous install id only.
 """
 
 APP_NAME = "AzerothGPS Collector"
-VERSION = "0.1.8"
+VERSION = "0.1.9"
