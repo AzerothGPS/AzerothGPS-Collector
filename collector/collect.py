@@ -116,6 +116,9 @@ TYPES = {
     # trainer kind, flight node, the quests it offers and takes, the levels seen, its type), and what a vendor sells
     "i": ("npcinfo", "id:n name:s title:s fg:k svc:k tk:k node:n qo:q qt:q lmin:l lmax:l ctype:s first:n last:n n:n"),
     "v": ("vendors", "id:n name:s items:q first:n last:n n:n"),
+    # AzerothGPS 1.4.11: a guide's NPC the addon's data misses (a guide step named it, none of that name near the
+    # step's point, or only farther off): the guide's point, and its real spot once the player targeted or talked to it
+    "g": ("guidenpcs", "kind:k id:n cont:i x:c y:c map:n nx:c ny:c nz:c prec:p first:n last:n n:n name:s guide:k sub:s"),
 }
 LIST_MAX = 160  # ("q": a list of whole numbers, base 36 split by "/")
 
@@ -132,7 +135,8 @@ SIGHTING_LEGACY = 17  # (the fields before 1.4.8: types.json's "legacy")
 REQUIRED = {"o": ("kind", "cont", "prec", "first", "last", "n", "name"),
             "u": ("kind", "id", "cont", "prec", "first", "last", "n", "name"),
             "l": ("kind", "c1", "c2", "first", "last", "n"), "f": ("cont", "x", "y", "why", "first", "last", "n"),
-            "i": ("id", "name", "first", "last", "n"), "v": ("id", "name", "items", "first", "last", "n")}
+            "i": ("id", "name", "first", "last", "n"), "v": ("id", "name", "items", "first", "last", "n"),
+            "g": ("kind", "cont", "x", "y", "first", "last", "n", "name")}
 
 
 def _enc(kind: str, v) -> str:
