@@ -22,9 +22,9 @@ T = 1765000000
 PLAY, NEW = "12345678#3", "12345678#1"  # (the new account sorts first)
 
 
-def saved(sid, recs):
+def saved(sid, recs, base=231000):
     rows = ",\n".join(
-        f'["{k}"] = {{ ["id"] = {231000 + i}, ["name"] = "Somebody", ["cont"] = 0, ["x"] = {i * 100}.0, ["y"] = 0.0, '
+        f'["{k}"] = {{ ["id"] = {base + i}, ["name"] = "Somebody", ["cont"] = 0, ["x"] = {i * 100}.0, ["y"] = 0.0, '
         f'["prec"] = 28, ["level"] = 5, ["first"] = {last - 50}, ["last"] = {last}, ["n"] = 1 }}'
         for i, (k, last) in enumerate(recs.items(), 1))
     return f'AzerothGPS_Collected = {{\n["v"] = 1,\n["sid"] = "{sid}",\n["records"] = {{\n{rows}\n}},\n}}\n'
@@ -92,16 +92,38 @@ def test_a_new_account_sorting_first_doesnt_stop_the_play_accounts_uploads(tmp_p
     assert set(lines) == {PLAY, NEW} and lines[PLAY]["records"] == 2 and lines[PLAY]["pendingRecords"] == 0
 
 
-def test_each_account_has_its_own_sent_marks(tmp_path):
-    # the same NPC seen on both accounts with its own last-seen time: each goes once, never back and forth
+def test_the_same_npc_on_two_accounts_goes_once(tmp_path):
+    # the same NPCs seen on both accounts, each with its own last-seen time: sent once, by the first account (0.1.11:
+    # 0.1.10 sent each account's copy, a duplicate on the site)
     g = game(tmp_path)
     put(g, NEW, saved("newsid0001", {"a": T - 250, "b": T - 200}))
     posts = []
     app = app_for(tmp_path, g, posts)
     for _ in range(4):
         app.tick()
-    assert len(posts) == 2  # (one upload each, then nothing new)
+    assert len(posts) == 1 and posts[0]["data"].count(";") == 1  # (one upload, its two records, then nothing new)
     assert app.state()["overview"]["pendingRecords"] == 0
+    # both accounts' CollectorSeen entries count them as sent (AzerothGPS lets go of them on each)
+    _, stores = parse_top((g / "Interface" / "AddOns" / "AzerothGPS" / S.FILE).read_text(encoding="utf-8"))
+    assert stores["playsid01"]["through"] == T - 200
+
+
+def test_a_typed_record_on_two_accounts_goes_once_and_again_when_it_changes(tmp_path):
+    info = '["npcinfo"] = {{ ["231009"] = {{ ["id"] = 231009, ["name"] = "Vendor", ["title"] = "{}", ["first"] = 1, ["last"] = {}, ["n"] = 1 }} }},\n'
+    g = game(tmp_path)
+    put(g, PLAY, saved("playsid01", {"a": T - 300}).replace('["records"]', info.format("Food", T - 10) + '["records"]'))
+    put(g, NEW, saved("newsid0001", {"q": T - 300}, base=232000).replace(
+        '["records"]', info.format("Food", T - 10) + '["records"]'))
+    posts = []
+    app = app_for(tmp_path, g, posts)
+    for _ in range(3):
+        app.tick()
+    sent = "".join(b["data"] for b in posts)
+    assert sent.count("!i,") == 1  # (the same NPC info, as it is, from both accounts: once)
+    put(g, NEW, saved("newsid0001", {"q": T - 300}, base=232000).replace(
+        '["records"]', info.format("Drink", T - 5) + '["records"]'))
+    app.tick()
+    assert "".join(b["data"] for b in posts).count("!i,") == 2  # (it changed: goes again)
 
 
 def test_older_sent_marks_count_for_every_account(tmp_path):
@@ -123,13 +145,13 @@ def test_collector_seen_keeps_every_accounts_store(tmp_path):
     posts = []
     app = app_for(tmp_path, g, posts)
     app.tick()  # (the play account alone)
-    put(g, NEW, saved("newsid0001", {"z": T - 100}))
+    put(g, NEW, saved("newsid0001", {"z": T - 100}, base=232000))
     app.tick()  # (then the new one: saved last, so the top level)
     text = (g / "Interface" / "AddOns" / "AzerothGPS" / S.FILE).read_text(encoding="utf-8")
     top, stores = parse_top(text)
     assert top["store"] == "newsid0001" and top["through"] == T - 100
     assert stores["playsid01"]["through"] == T - 200 and stores["newsid0001"]["through"] == T - 100
-    assert stores["playsid01"]["lastUpload"] == T + 0
+    assert stores["playsid01"]["lastUpload"] == T + 1  # (0.1.11: nothing left to send, so told at the next upload too)
     # AzerothGPS's install-addon still reads it as the app's (a top-level lastUpload, before any "}")
     assert re.search(r"^\s*AzerothGPS_CollectorApp\s*=\s*\{[^}]*\blastUpload\s*=\s*\d", text, re.M)
     # a new start of the app keeps the stores it wrote

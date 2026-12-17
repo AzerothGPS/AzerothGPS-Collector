@@ -57,9 +57,12 @@ def _items(v):
     return []
 
 
-def through(collected: dict, sent: dict) -> int | None:
-    """The newest time T where every record last seen by T was sent as it is now (`sent`: the Sender's record marks),
-    or None (nothing sent). Never past a record that wasn't sent, can't be sent, or changed since it was."""
+def through(collected: dict, sent) -> int | None:
+    """The newest time T where every record last seen by T was sent (collect.is_sent: an NPC record once its key went,
+    a typed one as it is now), or None (nothing sent). `sent`: the Sender's record marks, one account's {key: mark} or
+    a list of every account's (Sender.all_marks). Never past a record that wasn't sent, can't be sent, or changed since
+    it was."""
+    marks = [sent] if isinstance(sent, dict) else list(sent)
     newest_sent, oldest_unsent = None, None
     for tbl, t in TABLES.items():
         for k, r in _items(collected.get(tbl)):
@@ -69,10 +72,10 @@ def through(collected: dict, sent: dict) -> int | None:
             if stamp is None:
                 continue  # (AzerothGPS gives it a date of its own, after this)
             if t is None:
-                done = collect.valid(r) and sent.get(collect.sent_key(r)) == collect.sent_mark(r)
+                done = collect.valid(r) and collect.is_sent(None, k, r, marks)
             else:
                 done = (all(r.get(f) not in (None, [], {}) for f in collect.REQUIRED[t])
-                        and sent.get(f"{t}:{k}") == collect.sent_mark(r))
+                        and collect.is_sent(t, k, r, marks))
             if done:
                 newest_sent = stamp if newest_sent is None else max(newest_sent, stamp)
             else:
@@ -191,7 +194,7 @@ def save_stores(app_folder: Path | None, stores: dict) -> None:
         log(app_folder, f"couldn't save {STORES}: {type(e).__name__}: {e}")
 
 
-def tell_addon(games, collected: dict, sent: dict, uploaded_at: float, app_folder: Path | None = None) -> list[Path]:
+def tell_addon(games, collected: dict, sent, uploaded_at: float, app_folder: Path | None = None) -> list[Path]:
     """After an upload that went: CollectorSeen.lua written in each game's AzerothGPS folder, this upload's account
     at the top level and every account's store in `stores`. The folders written."""
     through_at, store = through(collected, sent), store_id(collected)

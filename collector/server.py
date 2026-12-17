@@ -85,9 +85,10 @@ class App:
 
     def upload(self) -> dict | None:
         """One batch from each account with something to send (Sender.upload, a failure stopping the rest: the wait
-        is the connection's); after each that went, AzerothGPS is told (seen.py's CollectorSeen.lua). The last
-        entry that went, else the last one made."""
+        is the connection's); when one went, AzerothGPS is told for each account that sent or has nothing left
+        (seen.py's CollectorSeen.lua). The last entry that went, else the last one made."""
         last_ok = last = None
+        went = {}  # (account: its upload's time)
         for a in sorted(self.stores):
             data = self.stores[a]
             if not data:
@@ -99,11 +100,18 @@ class App:
             if not entry.get("ok"):
                 break
             last_ok = entry
-            try:
-                seen.tell_addon(self.known_games(), data, self.sender.marks(a)["records"], entry["at"],
-                                self.config.folder)
-            except Exception as e:  # noqa: BLE001 - never stops the uploads
-                seen.log(self.config.folder, f"couldn't tell AzerothGPS: {type(e).__name__}: {e}")
+            went[a] = entry["at"]
+        if last_ok:
+            # (0.1.11: a record another account sent isn't sent again, so an account can have nothing left without an
+            # upload of its own: it's told too, first, so the top level stays the account uploaded last)
+            idle = [a for a in sorted(self.stores) if a not in went and self.stores[a]
+                    and not self.sender.pending(self.stores[a], a)[0]]
+            for a in idle + list(went):
+                try:
+                    seen.tell_addon(self.known_games(), self.stores[a], self.sender.all_marks(),
+                                    went.get(a, last_ok["at"]), self.config.folder)
+                except Exception as e:  # noqa: BLE001 - never stops the uploads
+                    seen.log(self.config.folder, f"couldn't tell AzerothGPS: {type(e).__name__}: {e}")
         return last if (last and not last.get("ok")) else last_ok
 
     def known_games(self) -> list:
