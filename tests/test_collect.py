@@ -59,14 +59,75 @@ def test_only_new_or_changed_records_go_again_and_a_failure_waits(tmp_path):
     assert body["data"].startswith(C.HEADER) and body["install"] == "0123456789abcdef"
     assert "Somebody" not in json.dumps(body) and "ACCT" not in json.dumps(body)  # (no names, no account)
     assert s.upload(got, "", "x", now=101, post=ok) is None  # (nothing new)
-    got["records"]["1257:0:1:1:30"]["n"] = 2  # (seen again)
+    got["records"]["1257:0:1:1:30"]["n"] = 2  # (seen again: 0.1.11, an NPC record already sent never goes again)
+    assert s.upload(got, "", "x", now=150, post=ok) is None
+    got["records"]["1258:0:9:9:30"] = dict(got["records"]["1257:0:1:1:30"], id=1258, x=900.0, y=900.0)  # (a new one)
     fail = lambda path, body: {"ok": False, "code": "slow-down"}  # noqa: E731
     e = s.upload(got, "", "x", now=200, post=fail)
     assert not e["ok"] and s.upload(got, "", "x", now=210, post=ok) is None  # (waiting after the failure)
     e = s.upload(got, "", "x", now=200 + C.RETRY_AFTER, post=ok)
     assert e["ok"] and e["records"] == 1
     ov = C.overview(got, C.Sender(tmp_path / "app"))
-    assert ov["npcs"] == 2 and ov["guards"] == 1 and ov["objects"] == 1 and ov["uploads"] == 2 and ov["pendingRecords"] == 0
+    assert ov["npcs"] == 3 and ov["guards"] == 1 and ov["objects"] == 1 and ov["uploads"] == 2 and ov["pendingRecords"] == 0
+
+
+def many(n, name="Kirin Tor Guard"):
+    return {"v": 1, "records": {f"r{i}": {"id": 1000 + i, "name": name, "cont": 0, "x": 10.0 * i, "y": 5.0 * i,
+                                          "z": 1.5, "prec": 28, "react": 2, "level": 60, "first": 1764600000 + i,
+                                          "last": 1764600100 + i, "n": 3} for i in range(n)}}
+
+
+def sends(tmp_path, got):
+    s = C.Sender(tmp_path / "app")
+    bodies = []
+    ok = lambda path, body: bodies.append(body) or {"ok": True, "id": "a" * 32}  # noqa: E731
+    while s.upload(got, "A Player", "0123456789abcdef", now=100 + len(bodies), post=ok):
+        assert len(bodies) < 100
+    return bodies
+
+
+def test_a_large_pending_set_goes_in_one_upload_under_the_byte_cap(tmp_path):
+    # 0.1.11: 0.1.10 sent at most 400 records an upload, so the site's 20 uploads a day held a second account's
+    # thousands back; now an upload is filled to BODY_BUDGET bytes
+    bodies = sends(tmp_path, many(3000))
+    assert len(bodies) == 1 and bodies[0]["data"].count(";") == 2999
+    assert C.body_size(bodies[0]) <= C.BODY_BUDGET
+
+
+def test_a_set_over_the_cap_splits_and_every_record_goes_once(tmp_path):
+    got = many(12000)
+    bodies = sends(tmp_path, got)
+    assert len(bodies) >= 2
+    lines = [ln for b in bodies for ln in b["data"].split("\n", 1)[1].split(";")]
+    assert len(lines) == len(set(lines)) == 12000
+    assert all(C.body_size(b) <= C.BODY_BUDGET for b in bodies)
+    assert C.body_size(bodies[0]) > C.BODY_BUDGET - 200  # (filled, not a fixed count)
+
+
+def test_the_body_never_passes_the_servers_512_kb(tmp_path):
+    # names and reports outside ASCII grow as JSON escapes them (one character, six bytes): counted as sent
+    got = many(9000, name="Ünterwürfel Kälteschläger")
+    big = "Ä" * 6000
+    got["reports"] = [{"kind": "route", "text": "Ö" * 500, "debug": big, "version": "1.4.14", "at": i} for i in range(25)]
+    bodies = sends(tmp_path, got)
+    assert sum(len(b["reports"]) for b in bodies) == 25 and all(len(b["reports"]) <= 20 for b in bodies)
+    for b in bodies:
+        assert C.body_size(b) <= C.BODY_BUDGET < C.SERVER_MAX == 512 * 1024
+        assert len(json.dumps(b).encode("utf-8")) == C.body_size(b)
+    assert sum(b["data"].count(";") + 1 for b in bodies if "\n" in b["data"] and b["data"].split("\n", 1)[1]) == 9000
+
+
+def test_an_npc_seen_again_after_it_went_isnt_sent_again_but_a_changed_typed_record_is(tmp_path):
+    got = C.read(C.saved_file(game(tmp_path), "ACCT"))
+    got["npcinfo"] = {"231001": {"id": 231001, "name": "Somebody", "title": "Food", "first": 1, "last": 10, "n": 1}}
+    s = C.Sender(tmp_path / "app")
+    ok = lambda path, body: {"ok": True, "id": "a" * 32}  # noqa: E731
+    assert s.upload(got, "", "x", now=100, post=ok)["records"] == 3
+    r = got["records"]["31839:0:290:32:60"]
+    r["n"], r["last"] = 9, r["last"] + 500  # (the same guard seen again later)
+    assert s.pending(got)[0] == []
+    got["npcinfo"]["231001"].update(title="Drink", last=20, n=2)
+    assert [x["_t"] for x in s.pending(got)[0]] == ["i"]
 
 
 def test_an_update_must_match_its_checksum(tmp_path, monkeypatch):

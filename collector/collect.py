@@ -4,7 +4,7 @@ section 9).
 Read: the account's SavedVariables\\AzerothGPS.lua, only its AzerothGPS_Collected (the records, the NPCs' own fields,
 the objects, the rares and bosses, the portal links, the route flips, the Report a Problem reports), never while WoW may be writing it (the file unchanged for STEADY seconds).
 Sent: the records packed exactly as the addon packs a hand-off and as the website's upload page does, with the reports,
-to azerothgps.com/api/collect, in batches of at most BATCH records; what was sent is remembered by each record's
+to azerothgps.com/api/collect, each upload as many records as fit in BODY_BUDGET bytes; what was sent is remembered by each record's
 key, last-seen time and count, so only new or changed records go again. A failed upload waits RETRY_AFTER seconds,
 doubling each time (at most an hour); when the site says to slow down it names its limit and when it clears
 ("retry_after"), and that wait is used instead. Every upload is logged with its submission id (deletable from the app). Nothing
@@ -32,7 +32,12 @@ HEADER2 = "AGPSC2\n"  # (NPC records and the typed ones: TYPES)
 HEADER3 = "AGPSC3 {} {}\n"
 _VERSION_OK = re.compile(r"^[0-9A-Za-z.\-]{1,20}$")
 _LOCALE_OK = re.compile(r"^[A-Za-z]{4}$")
-BATCH = 400
+# An upload's JSON body is kept under BODY_BUDGET bytes, filled with as many records as fit (0.1.11; 0.1.10 sent at most
+# 400 a time, and the site's 20 uploads a day per connection held a second account's thousands back for days). The site
+# takes up to 512 KB (lambda/report.py: COLLECT_MAX) and has no cap on the records: the rest is headroom.
+BODY_BUDGET = 384 * 1024
+SERVER_MAX = 512 * 1024
+REPORTS_MAX = 20  # (the site's check_reports)
 STEADY = 10
 RETRY_AFTER = 60
 LONGEST_WAIT = 2 * 86400  # (a server's retry_after is trusted up to this)
@@ -206,6 +211,73 @@ def sent_mark(r: dict) -> str:
     return f"{r.get('last') or 0}:{r.get('n') or 1}"
 
 
+def is_sent(t: str | None, k, r: dict, marks: list[dict]) -> bool:
+    """Whether a record went already, by any account's marks (`marks`: each account's {key: mark}). 0.1.11: an NPC
+    record (t None) went once its key did: seen again (a newer last-seen time or count) it adds nothing, so it isn't
+    sent again; a typed record (t its letter, k its key) goes again only when it changed (its mark), and counts as
+    sent when any account sent it as it is now or newer (a later last-seen time, or the same and a count as high)."""
+    if t is None:
+        key = sent_key(r)
+        return any(key in m for m in marks)
+    key, mark = f"{t}:{k}", sent_mark(r)
+    mine = _mark_order(mark)
+    for m in marks:
+        got = m.get(key)
+        if got == mark or (got is not None and mine is not None and (_mark_order(got) or (-1, -1)) >= mine):
+            return True
+    return False
+
+
+def _mark_order(mark) -> tuple[float, float] | None:
+    """A sent mark ("last:n") as (last, n), to tell newer from older; None when it isn't one."""
+    try:
+        last, n = str(mark).split(":")
+        return float(last), float(n)
+    except ValueError:
+        return None
+
+
+def _report(r: dict) -> dict:
+    return {"kind": r["kind"], "text": str(r.get("text") or "")[:500], "debug": str(r.get("debug") or "")[:6000],
+            "version": str(r.get("version") or "")[:20],
+            "at": int(r["at"]) if isinstance(r.get("at"), (int, float)) else None}
+
+
+def _packed(r: dict) -> str:
+    return pack_typed(r["_t"], r) if "_t" in r else pack_typed("n", r) if r.get("t") == "n" else pack(r)
+
+
+def body_size(body: dict) -> int:
+    """The bytes http_post sends for `body`."""
+    return len(json.dumps(body).encode("utf-8"))
+
+
+def batch(collected: dict, recs: list[dict], reps: list[dict], credit: str, install: str,
+          budget: int = BODY_BUDGET) -> tuple[list[dict], list[dict], dict]:
+    """One upload's records, reports and body: the reports (at most REPORTS_MAX), then as many records, in order, as
+    keep the JSON body within `budget` bytes. Each record's size is its packed line as JSON writes it (names
+    outside ASCII escaped), so the body's size is exact. At least one record or report always goes."""
+    reps = reps[:REPORTS_MAX]
+    # (the header first: AGPSC1 and AGPSC2 are the same length, so the records kept never change its size)
+    body = {"data": header(collected, recs), "credit": credit or "", "install": install, "app": VERSION,
+            "reports": [_report(r) for r in reps]}
+    while len(body["reports"]) > 1 and body_size(body) > budget:
+        body["reports"].pop()  # (the rest go next time)
+    reps = reps[:len(body["reports"])]
+    size = body_size(body)
+    lines = []
+    for r in recs:
+        line = _packed(r)
+        grow = len(json.dumps(line)) - 2 + (1 if lines else 0)  # (its escaped text, and the ";" before it)
+        if size + grow > budget and (lines or reps):
+            break
+        lines.append(line)
+        size += grow
+    recs = recs[:len(lines)]
+    body["data"] = header(collected, recs) + ";".join(lines)
+    return recs, reps, body
+
+
 class Sender:
     """What's been sent and the upload log, kept in the app's folder (sent.json)."""
 
@@ -244,13 +316,19 @@ class Sender:
         m.setdefault("reports", [])
         return m
 
+    def all_marks(self) -> list[dict]:
+        """Every account's record marks (and 0.1.9's), for is_sent: a record any account sent counts as sent."""
+        out = [self.state["records"]]
+        out += [m["records"] for m in self.state["accounts"].values()
+                if isinstance(m, dict) and isinstance(m.get("records"), dict)]
+        return out
+
     def pending(self, collected: dict, account: str | None = None) -> tuple[list[dict], list[dict]]:
-        """The records and reports not sent yet (from `account`)."""
+        """The records and reports not sent yet (from `account`; a record counts as sent by any account: is_sent)."""
         sent = self.marks(account)
-        recs = [r for r in _rows(collected.get("records")) if valid(r)
-                and sent["records"].get(sent_key(r)) != sent_mark(r)]
-        recs += [dict(r, _t=t, _k=k) for t, k, r in typed_rows(collected)
-                 if sent["records"].get(f"{t}:{k}") != sent_mark(r)]
+        marks = self.all_marks()
+        recs = [r for r in _rows(collected.get("records")) if valid(r) and not is_sent(None, None, r, marks)]
+        recs += [dict(r, _t=t, _k=k) for t, k, r in typed_rows(collected) if not is_sent(t, k, r, marks)]
         done = set(sent["reports"])
         reps = [r for r in _rows(collected.get("reports")) if r.get("kind") and self._report_key(r) not in done]
         return recs, reps
@@ -271,14 +349,7 @@ class Sender:
         if not recs and not reps:
             self.failed = None
             return None
-        recs, reps = recs[:BATCH], reps[:20]
-        head = header(collected, recs)
-        packed = ";".join(pack_typed(r["_t"], r) if "_t" in r else pack_typed("n", r) if r.get("t") == "n" else pack(r)
-                          for r in recs)
-        body = {"data": head + packed, "credit": credit or "", "install": install, "app": VERSION,
-                "reports": [{"kind": r["kind"], "text": str(r.get("text") or "")[:500],
-                             "debug": str(r.get("debug") or "")[:6000], "version": str(r.get("version") or "")[:20],
-                             "at": int(r["at"]) if isinstance(r.get("at"), (int, float)) else None} for r in reps]}
+        recs, reps, body = batch(collected, recs, reps, credit, install)
         try:
             res = (post or http_post)("/api/collect", body)
         except OSError as e:

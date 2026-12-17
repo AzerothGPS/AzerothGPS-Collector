@@ -69,9 +69,14 @@ def test_through_stops_before_anything_not_sent(tmp_path):
     s = C.Sender(tmp_path)
     mark_sent(s, data, "ac")  # (b, in between, still waits: a batch's limit)
     assert S.through(data, s.state["records"]) == T - 201
-    # a record seen again since it went (its mark changed) is not sent as it is now
+    # an NPC record seen again since it went (its mark changed) counts as sent: 0.1.11 never sends it again
     mark_sent(s, data, "abc")
     data["records"]["a"]["n"] = 2
+    assert S.through(data, s.state["records"]) == T - 100
+    # a typed record changed since it went holds `through` back: it goes again
+    data["npcinfo"] = {"231001": {"id": 231001, "name": "Somebody", "first": T - 500, "last": T - 300, "n": 1}}
+    s.state["records"]["i:231001"] = C.sent_mark(data["npcinfo"]["231001"])
+    data["npcinfo"]["231001"]["n"] = 2
     assert S.through(data, s.state["records"]) == T - 301
     # nothing sent: no through
     assert S.through(data, {}) is None
