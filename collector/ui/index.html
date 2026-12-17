@@ -61,6 +61,8 @@
         <div class="tile"><div class="n" id="c-pending">0</div><div class="l">Waiting to send</div></div>
         <div class="tile wide"><div class="n" id="c-last">Never</div><div class="l">Last upload</div></div>
       </div>
+      <h2 id="accounts-head" hidden>Accounts</h2>
+      <ul class="panel acct-lines" id="account-lines" hidden></ul>
 
       <h2>Thank you</h2>
       <div class="panel">
@@ -102,7 +104,7 @@
     <!-- Settings -->
     <section class="page" id="page-settings">
       <h1>Settings</h1>
-      <p class="lead">Where WoW Forever is, which account is read, when the app starts and how it updates.</p>
+      <p class="lead">Where WoW Forever is, which accounts are read, when the app starts and how it updates.</p>
       <div class="panel">
         <h3>WoW Forever folder</h3>
         <p class="dim">The folder with WTF and Interface in it.</p>
@@ -110,7 +112,7 @@
           <input type="text" id="game" spellcheck="false" placeholder="Paste the folder's path">
           <button class="btn gold" id="game-save">Use This Folder</button>
         </div>
-        <div class="field"><label for="account">Account read</label><select id="account"></select></div>
+        <div class="field"><span class="dim">Accounts read (every one with AzerothGPS)</span><span id="accounts-read"></span></div>
       </div>
       <div class="panel">
         <h3>Starting the app</h3>

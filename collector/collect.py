@@ -218,6 +218,9 @@ class Sender:
         self.state.setdefault("records", {})
         self.state.setdefault("reports", [])
         self.state.setdefault("log", [])
+        # (0.1.10: each account's own marks, by its WTF folder's name; the top-level "records" and "reports" are
+        # 0.1.9's one account's, kept as they were and taken as every account's starting marks)
+        self.state.setdefault("accounts", {})
         self.retry_at, self.backoff = 0.0, RETRY_AFTER
         self.failed = None  # (the last failed upload's log entry, until one goes: the app's note)
 
@@ -227,13 +230,28 @@ class Sender:
         tmp.write_text(json.dumps(self.state, indent=1), encoding="utf-8")
         os.replace(tmp, self.path)
 
-    def pending(self, collected: dict) -> tuple[list[dict], list[dict]]:
-        """The records and reports not sent yet."""
+    def marks(self, account: str | None = None) -> dict:
+        """What was sent from `account`: {"records": {key: mark}, "reports": [key]} (None: the top level, 0.1.9's). An
+        account seen first starts from 0.1.9's marks: a record counts as sent only by its key, last-seen time and count,
+        so another account's mark never matches by chance, and the account 0.1.9 read sends nothing again."""
+        if account is None:
+            return self.state
+        accts = self.state["accounts"]
+        if not isinstance(accts.get(account), dict):
+            accts[account] = {"records": dict(self.state["records"]), "reports": list(self.state["reports"])}
+        m = accts[account]
+        m.setdefault("records", {})
+        m.setdefault("reports", [])
+        return m
+
+    def pending(self, collected: dict, account: str | None = None) -> tuple[list[dict], list[dict]]:
+        """The records and reports not sent yet (from `account`)."""
+        sent = self.marks(account)
         recs = [r for r in _rows(collected.get("records")) if valid(r)
-                and self.state["records"].get(sent_key(r)) != sent_mark(r)]
+                and sent["records"].get(sent_key(r)) != sent_mark(r)]
         recs += [dict(r, _t=t, _k=k) for t, k, r in typed_rows(collected)
-                 if self.state["records"].get(f"{t}:{k}") != sent_mark(r)]
-        done = set(self.state["reports"])
+                 if sent["records"].get(f"{t}:{k}") != sent_mark(r)]
+        done = set(sent["reports"])
         reps = [r for r in _rows(collected.get("reports")) if r.get("kind") and self._report_key(r) not in done]
         return recs, reps
 
@@ -241,12 +259,15 @@ class Sender:
     def _report_key(r: dict) -> str:
         return f"{r.get('at')}:{r.get('kind')}:{(r.get('text') or '')[:40]}"
 
-    def upload(self, collected: dict, credit: str, install: str, now: float | None = None, post=None) -> dict | None:
-        """One batch sent; its log entry, or None (nothing to send, or waiting after a failure)."""
+    def upload(self, collected: dict, credit: str, install: str, now: float | None = None, post=None,
+               account: str | None = None) -> dict | None:
+        """One batch sent from `account`'s data; its log entry, or None (nothing to send, or waiting after a failure:
+        the wait is the connection's, so every account's)."""
         now = time.time() if now is None else now
         if now < self.retry_at:
             return None
-        recs, reps = self.pending(collected)
+        sent = self.marks(account)
+        recs, reps = self.pending(collected, account)
         if not recs and not reps:
             self.failed = None
             return None
@@ -277,9 +298,11 @@ class Sender:
         else:
             self.retry_at, self.backoff, self.failed = 0.0, RETRY_AFTER, None
             for r in recs:
-                self.state["records"][f"{r['_t']}:{r['_k']}" if "_t" in r else sent_key(r)] = sent_mark(r)
-            self.state["reports"] += [self._report_key(r) for r in reps]
+                sent["records"][f"{r['_t']}:{r['_k']}" if "_t" in r else sent_key(r)] = sent_mark(r)
+            sent["reports"] += [self._report_key(r) for r in reps]
             entry = {"at": now, "ok": True, "id": res.get("id"), "records": len(recs), "reports": len(reps)}
+        if account is not None:
+            entry["account"] = account  # (the app's own log only: never sent)
         self.state["log"] = (self.state["log"] + [entry])[-200:]
         self.save()
         return entry
@@ -355,8 +378,18 @@ def http_post(path: str, body: dict) -> dict:
         return res
 
 
-def overview(collected: dict, sender: Sender) -> dict:
-    """The Overview page's cards."""
+def overview_all(stores: dict, sender: Sender) -> tuple[dict, list[dict]]:
+    """The Overview's totals over every account read ({account: collected}), and each account's line."""
+    lines = [dict(overview(c, sender, a), account=a) for a, c in sorted(stores.items())]
+    total = overview({}, sender)
+    for k in ("npcs", "records", "guards", "objects", "portals", "bosses", "rares", "flips", "reports",
+              "pendingRecords", "pendingReports"):
+        total[k] = sum(ln[k] for ln in lines)
+    return total, lines
+
+
+def overview(collected: dict, sender: Sender, account: str | None = None) -> dict:
+    """The Overview page's cards (for `account`'s data; the uploads are every account's)."""
     recs = [r for r in _rows(collected.get("records")) if valid(r)]
     npcs = {r["id"] for r in recs}
     guards = {r["id"] for r in recs if isinstance(r.get("react"), (int, float)) and r["react"] <= 2}
@@ -364,8 +397,8 @@ def overview(collected: dict, sender: Sender) -> dict:
     notable = _rows(collected.get("notable"))
     links = _rows(collected.get("links"))
     reports = _rows(collected.get("reports"))
-    ups = [e for e in sender.state["log"] if e.get("ok")]
-    pend_r, pend_p = sender.pending(collected)
+    ups = [e for e in sender.state["log"] if e.get("ok") and (account is None or e.get("account") == account)]
+    pend_r, pend_p = sender.pending(collected, account)
     return {"npcs": len(npcs), "records": len(recs), "guards": len(guards), "objects": len(objects),
             "portals": sum(1 for o in objects if o.get("kind") == "portal") + len(links),
             "bosses": len({r.get("id") for r in notable if r.get("kind") in ("boss", "kill")}),

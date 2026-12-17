@@ -1,0 +1,150 @@
+"""Every account with an AzerothGPS saved file is read and uploaded (0.1.10). 2026-12-16: a player's new game account
+(12345678#1) got an AzerothGPS saved file; with no account set, 0.1.9 read only the first account alphabetically, so it
+switched to the new, nearly empty account and stopped uploading the play account (#3: 2155 records waiting, the oldest
+13 days, a day from AzerothGPS's 14-day sweep). Its CollectorSeen.lua then named #1's store, so the addon on #3 brought
+its upload reminder back. Now: each account its own steady check and sent marks, one CollectorSeen.lua with every
+account's store in `stores`, the top level the account saved last (for addons before AzerothGPS 1.4.14)."""
+
+import os
+import re
+import sys
+import time
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+
+from collector import collect as C  # noqa: E402
+from collector import seen as S  # noqa: E402
+from collector import server  # noqa: E402
+from collector.config import Config  # noqa: E402
+
+T = 1765000000
+PLAY, NEW = "12345678#3", "12345678#1"  # (the new account sorts first)
+
+
+def saved(sid, recs):
+    rows = ",\n".join(
+        f'["{k}"] = {{ ["id"] = {231000 + i}, ["name"] = "Somebody", ["cont"] = 0, ["x"] = {i * 100}.0, ["y"] = 0.0, '
+        f'["prec"] = 28, ["level"] = 5, ["first"] = {last - 50}, ["last"] = {last}, ["n"] = 1 }}'
+        for i, (k, last) in enumerate(recs.items(), 1))
+    return f'AzerothGPS_Collected = {{\n["v"] = 1,\n["sid"] = "{sid}",\n["records"] = {{\n{rows}\n}},\n}}\n'
+
+
+def put(g, acct, text, age=60):
+    sv = g / "WTF" / "Account" / acct / "SavedVariables"
+    sv.mkdir(parents=True, exist_ok=True)
+    f = sv / "AzerothGPS.lua"
+    f.write_text(text, encoding="utf-8")
+    t = time.time() - age  # (steady: not written in the last STEADY seconds)
+    os.utime(f, (t, t))
+    return f
+
+
+def game(tmp_path):
+    g = tmp_path / "_forever_"
+    a = g / "Interface" / "AddOns" / "AzerothGPS"
+    a.mkdir(parents=True)
+    (a / "AzerothGPS.toc").write_text("## Title: AzerothGPS\nCollectorSeen.lua\n", encoding="utf-8")
+    put(g, PLAY, saved("playsid01", {"a": T - 300, "b": T - 200}))
+    return g
+
+
+def app_for(tmp_path, g, posts):
+    app = server.App(Config(tmp_path / "app"), game_override=str(g))
+    app.known_games = lambda: [g]
+    n = iter(range(1, 1000))
+
+    def post(path, body):
+        posts.append(body)
+        return {"ok": True, "id": f"{next(n):032x}"}
+
+    real = app.sender.upload
+    app.sender.upload = lambda *a, **k: real(*a, **{**k, "post": post, "now": T + len(posts)})
+    return app
+
+
+def parse_top(text):
+    m = re.search(r"^AzerothGPS_CollectorApp = \{ (.*?)(, stores = \{.*\})? \}$", text, re.M)
+    assert m, text
+    out = {}
+    for part in m.group(1).split(", "):
+        k, v = part.split(" = ")
+        out[k] = v.strip('"') if v.startswith('"') else int(v)
+    stores = {}
+    for sid, body in re.findall(r'\["([^"]+)"\] = \{ ([^}]*) \}', m.group(2) or ""):
+        stores[sid] = {k: int(v) for k, v in (p.split(" = ") for p in body.split(", "))}
+    return out, stores
+
+
+def test_a_new_account_sorting_first_doesnt_stop_the_play_accounts_uploads(tmp_path):
+    g = game(tmp_path)
+    posts = []
+    app = app_for(tmp_path, g, posts)
+    put(g, NEW, saved("newsid0001", {"z": T - 100}))  # (the new account's file, first alphabetically)
+    assert app.config["account"] is None
+    app.tick()
+    app.tick()
+    sent = "".join(b["data"] for b in posts)
+    assert C.to36(231001) in sent and C.to36(231002) in sent  # (the play account's two records went)
+    ov = app.state()["overview"]
+    assert ov["pendingRecords"] == 0 and ov["records"] == 3  # (totals over both accounts)
+    lines = {a["account"]: a for a in app.state()["accountLines"]}
+    assert set(lines) == {PLAY, NEW} and lines[PLAY]["records"] == 2 and lines[PLAY]["pendingRecords"] == 0
+
+
+def test_each_account_has_its_own_sent_marks(tmp_path):
+    # the same NPC seen on both accounts with its own last-seen time: each goes once, never back and forth
+    g = game(tmp_path)
+    put(g, NEW, saved("newsid0001", {"a": T - 250, "b": T - 200}))
+    posts = []
+    app = app_for(tmp_path, g, posts)
+    for _ in range(4):
+        app.tick()
+    assert len(posts) == 2  # (one upload each, then nothing new)
+    assert app.state()["overview"]["pendingRecords"] == 0
+
+
+def test_older_sent_marks_count_for_every_account(tmp_path):
+    # sent.json from 0.1.9 (one account's marks, top level): nothing already sent goes again
+    g = game(tmp_path)
+    app = server.App(Config(tmp_path / "app"), game_override=str(g))
+    data = C.read(C.saved_file(g, PLAY))
+    for r in data["records"].values():
+        app.sender.state["records"][C.sent_key(r)] = C.sent_mark(r)
+    app.sender.save()
+    posts = []
+    app = app_for(tmp_path, g, posts)
+    app.tick()
+    assert posts == []
+
+
+def test_collector_seen_keeps_every_accounts_store(tmp_path):
+    g = game(tmp_path)
+    posts = []
+    app = app_for(tmp_path, g, posts)
+    app.tick()  # (the play account alone)
+    put(g, NEW, saved("newsid0001", {"z": T - 100}))
+    app.tick()  # (then the new one: saved last, so the top level)
+    text = (g / "Interface" / "AddOns" / "AzerothGPS" / S.FILE).read_text(encoding="utf-8")
+    top, stores = parse_top(text)
+    assert top["store"] == "newsid0001" and top["through"] == T - 100
+    assert stores["playsid01"]["through"] == T - 200 and stores["newsid0001"]["through"] == T - 100
+    assert stores["playsid01"]["lastUpload"] == T + 0
+    # AzerothGPS's install-addon still reads it as the app's (a top-level lastUpload, before any "}")
+    assert re.search(r"^\s*AzerothGPS_CollectorApp\s*=\s*\{[^}]*\blastUpload\s*=\s*\d", text, re.M)
+    # a new start of the app keeps the stores it wrote
+    posts2 = []
+    app2 = app_for(tmp_path, g, posts2)
+    put(g, PLAY, saved("playsid01", {"a": T - 300, "b": T - 200, "c": T - 50}))
+    app2.tick()
+    top, stores = parse_top((g / "Interface" / "AddOns" / "AzerothGPS" / S.FILE).read_text(encoding="utf-8"))
+    assert top["store"] == "playsid01" and set(stores) == {"playsid01", "newsid0001"}
+
+
+def test_the_lua_it_writes_loads(tmp_path):
+    lupa = __import__("pytest").importorskip("lupa")
+    text = S.content(T, T - 5, "abc", {"abc": {"lastUpload": T, "through": T - 5}, "def": {"lastUpload": T - 9}})
+    lua = lupa.LuaRuntime()
+    lua.execute(text)
+    t = lua.eval("AzerothGPS_CollectorApp")
+    assert t.lastUpload == T and t.store == "abc" and t.stores["abc"].through == T - 5 and t.stores["def"].through is None

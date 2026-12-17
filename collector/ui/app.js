@@ -41,10 +41,24 @@
     $("c-sent").textContent = o.sentRecords || 0;
     $("c-pending").textContent = (o.pendingRecords || 0) + (o.pendingReports ? " + " + o.pendingReports + " reports" : "");
     $("c-last").textContent = when(o.lastUpload);
-    $("game-line").textContent = s.game ? ("Reading " + (s.account || "no account with AzerothGPS yet") +
+    // Every account with AzerothGPS is read and sent (0.1.10): the tiles are their totals, a line each below.
+    var accts = s.accounts || [], reading = accts.length === 1 ? "Reading " + accts[0]
+      : accts.length ? "Reading " + accts.length + " accounts" : "";
+    $("game-line").textContent = s.game ? ((reading || "Reading no account with AzerothGPS yet") +
       (s.readAt ? ", last read " + when(s.readAt) : "")) : "WoW Forever wasn't found: pick its folder in Settings.";
-    $("gameDot").className = "dot" + (s.game ? (s.account ? " ok" : " gold") : " bad");
-    $("gameText").textContent = s.game ? (s.account ? "Reading " + s.account : "No account with AzerothGPS yet") : "WoW Forever not found";
+    $("gameDot").className = "dot" + (s.game ? (accts.length ? " ok" : " gold") : " bad");
+    $("gameText").textContent = s.game ? (reading || "No account with AzerothGPS yet") : "WoW Forever not found";
+    var lines = s.accountLines || [], list = $("account-lines");
+    list.textContent = "";
+    $("accounts-head").hidden = list.hidden = lines.length < 2;
+    lines.forEach(function (a) {
+      var li = document.createElement("li"), name = document.createElement("strong");
+      name.textContent = a.account;
+      li.appendChild(name);
+      li.appendChild(document.createTextNode(": " + a.records + (a.records === 1 ? " record, " : " records, ") + (a.pendingRecords || 0) +
+        " waiting to send, last upload " + when(a.lastUpload)));
+      list.appendChild(li);
+    });
     $("sendDot").className = "dot" + (s.autoUpload ? (s.paused ? " gold" : " ok") : "");
     $("sendText").textContent = s.autoUpload ? (s.paused ? "Sending is paused" : "Sending by itself") : "Sending is off";
     $("auto").checked = !!s.autoUpload;
@@ -54,14 +68,7 @@
     if (document.activeElement !== $("start-mode")) $("start-mode").value = s.startMode || "off";
     if (document.activeElement !== $("credit")) $("credit").value = s.credit || "";
     if (document.activeElement !== $("game")) $("game").value = s.game || "";
-    var sel = $("account");
-    sel.textContent = "";
-    (s.accounts || []).forEach(function (a) {
-      var o2 = document.createElement("option");
-      o2.value = o2.textContent = a;
-      o2.selected = a === s.account;
-      sel.appendChild(o2);
-    });
+    $("accounts-read").textContent = accts.length ? accts.join(", ") : "None with AzerothGPS yet";
     var log = $("log");
     log.textContent = "";
     $("log-empty").hidden = (s.log || []).length > 0;
@@ -148,7 +155,6 @@
   $("pause").addEventListener("change", function () { set({ paused: this.checked }); });
   $("auto-update").addEventListener("change", function () { set({ autoUpdate: this.checked }); });
   $("credit-save").addEventListener("click", function () { set({ credit: $("credit").value }); });
-  $("account").addEventListener("change", function () { set({ account: this.value }); });
   $("start-mode").addEventListener("change", function () { set({ startMode: this.value }); });
   $("game-save").addEventListener("click", function () { set({ game: $("game").value }); });
   $("send-now").addEventListener("click", function () {

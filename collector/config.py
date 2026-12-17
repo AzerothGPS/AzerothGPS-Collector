@@ -11,7 +11,7 @@ from pathlib import Path
 
 DEFAULTS = {
     "game": None,  # the client folder (...\World of Warcraft\_forever_)
-    "account": None,  # the WTF account folder read (the first one with collected data when unset)
+    "account": None,  # (0.1.9 and before: the one account read; 0.1.10 reads every account, so this is unused)
     "autoUpload": True,  # "Send my collected data automatically": on by default (installing the app is the opt-in)
     "autoUploadV2": True,  # set once the on-by-default change has been applied to an older config
     "paused": False,  # the pause switch
