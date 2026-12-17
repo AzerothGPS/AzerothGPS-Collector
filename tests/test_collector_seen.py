@@ -41,7 +41,7 @@ def game_dir(tmp_path, name="_forever_", addon=True):
 
 
 def parse(text):
-    m = re.search(r"^AzerothGPS_CollectorApp = \{ (.*) \}$", text, re.M)
+    m = re.search(r"^AzerothGPS_CollectorApp = \{ (.*?)(?:, stores = \{.*\})? \}$", text, re.M)  # (0.1.10's stores: test_every_account)
     assert m, text
     out = {}
     for part in m.group(1).split(", "):
@@ -50,10 +50,11 @@ def parse(text):
     return out
 
 
-def mark_sent(sender, data, keys):
+def mark_sent(sender, data, keys, account="ACCT"):
     for k in keys:
         r = data["records"][k]
         sender.state["records"][C.sent_key(r)] = C.sent_mark(r)
+        sender.marks(account)["records"][C.sent_key(r)] = C.sent_mark(r)
 
 
 def test_through_is_the_newest_when_everything_went(tmp_path):
@@ -98,8 +99,8 @@ def test_an_upload_writes_collector_seen_in_each_game_with_azerothgps(tmp_path):
     bare = game_dir(tmp_path / "three", addon=False)  # (no AzerothGPS there: nothing written)
     app = server.App(Config(tmp_path / "app"), game_override=str(live))
     app.known_games = lambda: [live, other, live, bare, None]
-    app.collected = collected()
-    app.sender.upload = lambda *a, **k: (mark_sent(app.sender, app.collected, "abc")
+    app.stores = {"ACCT": collected()}
+    app.sender.upload = lambda *a, **k: (mark_sent(app.sender, app.stores["ACCT"], "abc")
                                          or {"at": T + 0.6, "ok": True, "records": 3})
     saved_before = (live / "WTF" / "Account" / "ACCT" / "SavedVariables" / "AzerothGPS.lua").read_bytes()
     app.upload()
@@ -116,7 +117,7 @@ def test_a_failed_upload_writes_nothing(tmp_path):
     live = game_dir(tmp_path)
     app = server.App(Config(tmp_path / "app"), game_override=str(live))
     app.known_games = lambda: [live]
-    app.collected = collected()
+    app.stores = {"ACCT": collected()}
     stub = (live / "Interface" / "AddOns" / "AzerothGPS" / "CollectorSeen.lua").read_bytes()
     app.sender.upload = lambda *a, **k: {"at": T, "ok": False, "code": "network: OSError"}
     app.upload()

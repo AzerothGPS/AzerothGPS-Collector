@@ -99,6 +99,8 @@ h3 .dim { font-weight: 400; font-size: 14px; }
 .row { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; margin: 12px 0 0; }
 .field { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; margin-top: 14px; }
 .field label { color: var(--dim); }
+.acct-lines { list-style: none; margin: 0; }
+.acct-lines li { padding: 3px 0; }
 #game { flex: 1; min-width: 300px; }
 
 /* ---- buttons and fields ---- */

@@ -31,7 +31,8 @@ class App:
         if not self.game or not game.is_game_dir(self.game):
             found = game.find_game_dirs()
             self.game = found[0] if found else None
-        self.collected, self.read_at, self.note = {}, None, ""
+        # (0.1.10: every account with an AzerothGPS saved file is read and uploaded, each on its own: {account: ...})
+        self.stores, self.read_ats, self.notes = {}, {}, {}
         self.update_state = {"state": "off"}
         self.update_job = None  # (Update And Relaunch: {state: downloading/checking/installing/failed, version, ...})
         self.quit_app = lambda: os._exit(0)  # (the window's Quit, once it's open: __main__)
@@ -46,39 +47,64 @@ class App:
         except OSError:
             return "off"
 
-    def account(self) -> str | None:
-        accts = collect.accounts(self.game)
-        a = self.config["account"]
-        return a if a in accts else (accts[0] if accts else None)
-
-    def path(self) -> Path | None:
-        a = self.account()
-        return collect.saved_file(self.game, a) if (self.game and a) else None
+    def accounts(self) -> list[str]:
+        """Every account of the game with an AzerothGPS saved file: all are read and uploaded. (0.1.9 read one, the
+        first alphabetically when none was set: a new account's file switched it away from the one played.)"""
+        return collect.accounts(self.game) if self.game else []
 
     def refresh(self) -> None:
-        p = self.path()
-        if p and p.is_file() and collect.steady(p):
-            try:
-                self.collected, self.read_at, self.note = collect.read(p), time.time(), ""
-            except Exception as e:  # noqa: BLE001 - shown, not a crash
-                self.note = f"Couldn't read the saved file: {type(e).__name__}"
+        """Each account's saved file read when it's steady (WoW not writing it); an account gone is let go."""
+        accts = self.accounts()
+        for gone in set(self.stores) - set(accts):
+            self.stores.pop(gone, None)
+            self.read_ats.pop(gone, None)
+        for gone in set(self.notes) - set(accts):
+            self.notes.pop(gone, None)
+        for a in accts:
+            p = collect.saved_file(self.game, a)
+            if p.is_file() and collect.steady(p):
+                try:
+                    self.stores[a], self.read_ats[a] = collect.read(p), time.time()
+                    self.notes.pop(a, None)
+                except Exception as e:  # noqa: BLE001 - shown, not a crash
+                    self.notes[a] = f"Couldn't read {a}'s saved file: {type(e).__name__}"
+
+    @property
+    def read_at(self) -> float | None:
+        return max(self.read_ats.values(), default=None)
+
+    @property
+    def note(self) -> str:
+        return " ".join(self.notes[a] for a in sorted(self.notes))
 
     def tick(self) -> None:
         with self.lock:
             self.refresh()
-            if self.config["autoUpload"] and not self.config["paused"] and self.collected:
+            if self.config["autoUpload"] and not self.config["paused"]:
                 self.upload()
 
     def upload(self) -> dict | None:
-        """One batch sent (Sender.upload); when it went, AzerothGPS is told (seen.py's CollectorSeen.lua)."""
-        entry = self.sender.upload(self.collected, self.config["credit"], self.config["install"])
-        if entry and entry.get("ok"):
+        """One batch from each account with something to send (Sender.upload, a failure stopping the rest: the wait
+        is the connection's); after each that went, AzerothGPS is told (seen.py's CollectorSeen.lua). The last
+        entry that went, else the last one made."""
+        last_ok = last = None
+        for a in sorted(self.stores):
+            data = self.stores[a]
+            if not data:
+                continue
+            entry = self.sender.upload(data, self.config["credit"], self.config["install"], account=a)
+            if not entry:
+                continue
+            last = entry
+            if not entry.get("ok"):
+                break
+            last_ok = entry
             try:
-                seen.tell_addon(self.known_games(), self.collected, self.sender.state["records"], entry["at"],
+                seen.tell_addon(self.known_games(), data, self.sender.marks(a)["records"], entry["at"],
                                 self.config.folder)
             except Exception as e:  # noqa: BLE001 - never stops the uploads
                 seen.log(self.config.folder, f"couldn't tell AzerothGPS: {type(e).__name__}: {e}")
-        return entry
+        return last if (last and not last.get("ok")) else last_ok
 
     def known_games(self) -> list:
         """The game folder set in the app, then every other WoW Forever folder found on this PC."""
@@ -150,11 +176,14 @@ class App:
         threading.Thread(target=run, daemon=True).start()
 
     def state(self) -> dict:
+        total, lines = collect.overview_all(self.stores, self.sender)
+        for ln in lines:
+            ln["readAt"] = self.read_ats.get(ln["account"])
         return {"app": APP_NAME, "version": VERSION, "game": str(self.game) if self.game else None,
-                "accounts": collect.accounts(self.game), "account": self.account(),
+                "accounts": self.accounts(), "accountLines": lines,
                 "autoUpload": self.config["autoUpload"], "paused": self.config["paused"],
                 "credit": self.config["credit"], "autoUpdate": self.config["autoUpdate"],
-                "overview": collect.overview(self.collected, self.sender), "readAt": self.read_at,
+                "overview": total, "readAt": self.read_at,
                 "log": list(reversed(self.sender.state["log"][-50:])), "note": self.note, "update": self.update_state,
                 "updateJob": self.update_job,
                 "uploadNote": collect.upload_note(self.sender.failed, time.time(),
@@ -176,8 +205,6 @@ class App:
                 if credit and not re.fullmatch(r"[\w .'-]+", credit):
                     return {"error": "Letters, numbers, spaces and . ' - only."}
                 changes["credit"] = credit
-            if isinstance(body.get("account"), str) and body["account"] in collect.accounts(self.game):
-                changes["account"] = body["account"]
             if body.get("startMode") in startup.MODES:
                 try:
                     startup.set_mode(body["startMode"])
