@@ -158,6 +158,24 @@
     "guide:k?",
     "sub:s?"
    ]
+  },
+  "e": {
+   "table": "caveways",
+   "fields": [
+    "kind:k",
+    "cont:i",
+    "x:c",
+    "y:c",
+    "z:c?",
+    "map:n?",
+    "dir:n?",
+    "at:k?",
+    "ck:n?",
+    "first:n",
+    "last:n",
+    "n:n",
+    "sub:s?"
+   ]
   }
  }
 }
