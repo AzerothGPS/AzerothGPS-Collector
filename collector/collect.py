@@ -124,6 +124,10 @@ TYPES = {
     # AzerothGPS 1.4.11: a guide's NPC the addon's data misses (a guide step named it, none of that name near the
     # step's point, or only farther off): the guide's point, and its real spot once the player targeted or talked to it
     "g": ("guidenpcs", "kind:k id:n cont:i x:c y:c map:n nx:c ny:c nz:c prec:p first:n last:n n:n name:s guide:k sub:s"),
+    # AzerothGPS 1.4.16: a cave's way in (where the player went indoors or out with no way in known near): the spot, the
+    # height AzerothGPS believed, the map, the way they went (degrees), "cave" over a known cave (ck: its key's number)
+    # or "open", the subzone
+    "e": ("caveways", "kind:k cont:i x:c y:c z:c map:n dir:n at:k ck:n first:n last:n n:n sub:s"),
 }
 LIST_MAX = 160  # ("q": a list of whole numbers, base 36 split by "/")
 
@@ -141,7 +145,8 @@ REQUIRED = {"o": ("kind", "cont", "prec", "first", "last", "n", "name"),
             "u": ("kind", "id", "cont", "prec", "first", "last", "n", "name"),
             "l": ("kind", "c1", "c2", "first", "last", "n"), "f": ("cont", "x", "y", "why", "first", "last", "n"),
             "i": ("id", "name", "first", "last", "n"), "v": ("id", "name", "items", "first", "last", "n"),
-            "g": ("kind", "cont", "x", "y", "first", "last", "n", "name")}
+            "g": ("kind", "cont", "x", "y", "first", "last", "n", "name"),
+            "e": ("kind", "cont", "x", "y", "first", "last", "n")}
 
 
 def _enc(kind: str, v) -> str:
