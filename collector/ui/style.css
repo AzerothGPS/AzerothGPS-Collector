@@ -120,11 +120,11 @@ h3 .dim { font-weight: 400; font-size: 14px; }
   text-underline-offset: 3px; }
 #log .btn.danger:hover { background: none; color: #ffb3a4; opacity: 1; }
 #log .btn.danger:focus-visible { outline-offset: 2px; }
-input[type=text], select { font: inherit; color: var(--text); background: rgba(0, 0, 0, .45);
+input[type=text], input[type=number], select { font: inherit; color: var(--text); background: rgba(0, 0, 0, .45);
   border: 1px solid var(--edge-hi); border-radius: 9px; padding: 9px 12px; outline: none; }
-input[type=text]:focus, select:focus { border-color: var(--edge-gold); }
+input[type=text]:focus, input[type=number]:focus, select:focus { border-color: var(--edge-gold); }
 select option { background: #16171a; }
-input:disabled { opacity: .5; }
+input:disabled, select:disabled { opacity: .5; }
 input[type=checkbox] { accent-color: var(--gold); width: 16px; height: 16px; }
 label.check { display: flex; align-items: center; gap: 10px; padding: 5px 0; cursor: pointer; }
 label.check:has(input:disabled) { opacity: .5; cursor: default; }
@@ -152,3 +152,5 @@ td.warn, #send-note.warn { color: var(--warn); }
 #send-note.err { color: var(--bad); }
 .empty-state { color: var(--faint); padding: 26px 0; text-align: center; margin: 0; }
 
+input[type=number] { width: 90px; }
+.status-line { margin: 12px 0 0; color: var(--gold); }

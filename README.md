@@ -13,6 +13,11 @@ sends what your game collected to azerothgps.com by itself, so you don't have to
   and only when the game isn't writing it. In your game folder it writes only one small file,
   `Interface\AddOns\AzerothGPS\CollectorSeen.lua`, after each upload: AzerothGPS (1.4.10 and up) then knows your
   data was sent, skips the upload reminder and lets go of what's been sent. It never changes your saved files.
+- **Sends in batches**: every logout, reload or character swap saves your data again, so the app waits between
+  uploads. Overview > Sending > "Send at most every": Right away, 15 minutes (the default), 1 hour, or When I close
+  the game (it sends once WoW Forever's client has exited). "Or sooner when this many records are waiting" (300 by
+  default; blank or 0 turns it off) sends early. The line below says when the next send is and how many records wait;
+  Send Now sends at once. The site still allows 6 uploads an hour and 20 a day from one connection.
 - **Every upload is listed** with its id and a Delete button (or delete one on azerothgps.com/contribute).
 - **Starts with WoW Forever**: a small helper waits at sign-in and starts the app in the tray when the game starts.
   Settings > Start the app: When WoW Forever starts (the default), When Windows starts, or Off. Closing the window

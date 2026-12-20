@@ -65,6 +65,10 @@
     $("pause").checked = !!s.paused;
     $("pause").disabled = !s.autoUpload;
     $("auto-update").checked = !!s.autoUpdate;
+    if (document.activeElement !== $("send-every")) $("send-every").value = s.sendEvery || "15m";
+    if (document.activeElement !== $("send-early")) $("send-early").value = s.sendEarlyAt ? String(s.sendEarlyAt) : "";
+    $("send-every").disabled = $("send-early").disabled = !s.autoUpload;
+    $("send-status").textContent = s.sendStatus || "";
     if (document.activeElement !== $("start-mode")) $("start-mode").value = s.startMode || "off";
     if (document.activeElement !== $("credit")) $("credit").value = s.credit || "";
     if (document.activeElement !== $("game")) $("game").value = s.game || "";
@@ -156,6 +160,11 @@
   $("auto-update").addEventListener("change", function () { set({ autoUpdate: this.checked }); });
   $("credit-save").addEventListener("click", function () { set({ credit: $("credit").value }); });
   $("start-mode").addEventListener("change", function () { set({ startMode: this.value }); });
+  $("send-every").addEventListener("change", function () { set({ sendEvery: this.value }); });
+  $("send-early").addEventListener("change", function () {
+    var v = this.value.trim();
+    set({ sendEarlyAt: v === "" ? 0 : (/^\d+$/.test(v) ? parseInt(v, 10) : v) });
+  });
   $("game-save").addEventListener("click", function () { set({ game: $("game").value }); });
   $("send-now").addEventListener("click", function () {
     sendNoteLive = false;

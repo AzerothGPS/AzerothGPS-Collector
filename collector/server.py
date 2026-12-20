@@ -14,11 +14,17 @@ from pathlib import Path
 from urllib.parse import urlparse
 
 from . import APP_NAME, VERSION, collect, game, seen, selfupdate, startup
-from .config import Config
+from .config import DEFAULTS, Config
 
 UI_DIR = Path(__file__).resolve().parent / "ui"
 TICK = 30  # seconds between looks at the saved file
 UPDATE_TICK = 30 * 60  # seconds between update checks while running (each one asks GitHub at most every selfupdate.EVERY)
+# 0.1.13: "Send at most every" (config "sendEvery"): seconds between the starts of two sends; "exit" waits until WoW
+# Forever's client isn't running. Every logout, reload or character swap rewrites the saved file, and sending each
+# one right away used up the site's 6 uploads an hour and 20 a day. The setting only delays when a send starts: the
+# site's limits, its slow-down and the uploads' size filling (collect.Sender) are as they were.
+SEND_EVERY = {"now": 0, "15m": 15 * 60, "1h": 60 * 60, "exit": None}
+SEND_EARLY_MAX = 100_000
 
 
 class App:
@@ -39,6 +45,78 @@ class App:
         self.show_window = None  # (the window's hooks, once it's open: __main__)
         self.has_tray = lambda: False
         self.start_waiter = None  # (the app as installed: "When WoW Forever starts" starts its helper now: __main__)
+        # (a send: once one starts, every account's batches go, tick by tick, until nothing new is left; the next one
+        # starts "Send at most every" after this one started. From the log, so a restart doesn't send at once.)
+        self.send_started = max((e.get("at") or 0 for e in self.sender.state["log"] if e.get("ok")), default=0.0)
+        self.sending = False
+        self.wow_running = lambda: game.wow_pid(self.game) is not None  # (read only, no admin: procs.py)
+
+    def send_every(self) -> str:
+        """Settings' "Send at most every": "now", "15m", "1h" or "exit" (anything else: the default)."""
+        v = self.config["sendEvery"]
+        return v if v in SEND_EVERY else DEFAULTS["sendEvery"]
+
+    def send_early_at(self) -> int:
+        """ "or sooner when this many records are waiting": 0 is off."""
+        v = self.config["sendEarlyAt"]
+        if isinstance(v, bool) or not isinstance(v, int) or v < 0:
+            return DEFAULTS["sendEarlyAt"]
+        return min(v, SEND_EARLY_MAX)
+
+    def waiting(self) -> tuple[int, int]:
+        """(records, reports) not sent yet, over every account read."""
+        recs = reps = 0
+        for a, data in self.stores.items():
+            if data:
+                r, p = self.sender.pending(data, a)
+                recs, reps = recs + len(r), reps + len(p)
+        return recs, reps
+
+    def send_due(self, now: float, recs: int, reps: int) -> bool:
+        """Whether the app sends now, by itself: something new waits, and a send is under way, or the early count is
+        reached, or "Send at most every" says so (Right away; the time since the last send started; the game closed)."""
+        if not recs and not reps:
+            return False
+        if self.sending:
+            return True
+        early = self.send_early_at()
+        if early and recs >= early:
+            return True
+        every = self.send_every()
+        if every == "exit":
+            return not self.wow_running()
+        return now - self.send_started >= SEND_EVERY[every]
+
+    def send(self, now: float | None = None) -> dict | None:
+        """One round of uploads (upload(): a batch from each account); a send starting now is remembered, and it's
+        over once nothing new is left."""
+        now = time.time() if now is None else now
+        if not self.sending:
+            self.send_started, self.sending = now, True
+        entry = self.upload()
+        if not any(self.waiting()):
+            self.sending = False
+        return entry
+
+    def send_status(self, now: float, recs: int, reps: int) -> str:
+        """The Sending panel's line: when the next send is, and what's waiting."""
+        if not self.config["autoUpload"] or self.config["paused"]:
+            return ""
+        if not recs and not reps:
+            return "Nothing new waiting to send."
+        what = [f"{recs} record{'' if recs == 1 else 's'}"] if recs else []
+        what += [f"{reps} report{'' if reps == 1 else 's'}"] if reps else []
+        tail = f" ({' and '.join(what)} waiting)"
+        left = 0.0
+        every = self.send_every()
+        if not self.send_due(now, recs, reps):
+            if every == "exit":
+                return "Sends when you close the game" + tail
+            left = self.send_started + SEND_EVERY[every] - now
+        left = max(left, self.sender.retry_at - now)  # (the site's limit or a failure's wait, when longer)
+        if left <= 0:
+            return "Sending shortly" + tail
+        return f"Next send in about {collect.wait_text(left)}" + tail
 
     def start_mode(self) -> str:
         """Settings' "Start the app": "wow" (When WoW Forever starts), "windows" or "off" (startup.py)."""
@@ -81,7 +159,9 @@ class App:
         with self.lock:
             self.refresh()
             if self.config["autoUpload"] and not self.config["paused"]:
-                self.upload()
+                now = time.time()
+                if self.send_due(now, *self.waiting()):
+                    self.send(now)
 
     def upload(self) -> dict | None:
         """One batch from each account with something to send (Sender.upload, a failure stopping the rest: the wait
@@ -187,15 +267,17 @@ class App:
         total, lines = collect.overview_all(self.stores, self.sender)
         for ln in lines:
             ln["readAt"] = self.read_ats.get(ln["account"])
+        auto = self.config["autoUpload"] and not self.config["paused"]
         return {"app": APP_NAME, "version": VERSION, "game": str(self.game) if self.game else None,
                 "accounts": self.accounts(), "accountLines": lines,
                 "autoUpload": self.config["autoUpload"], "paused": self.config["paused"],
                 "credit": self.config["credit"], "autoUpdate": self.config["autoUpdate"],
+                "sendEvery": self.send_every(), "sendEarlyAt": self.send_early_at(),
+                "sendStatus": self.send_status(time.time(), total["pendingRecords"], total["pendingReports"]),
                 "overview": total, "readAt": self.read_at,
                 "log": list(reversed(self.sender.state["log"][-50:])), "note": self.note, "update": self.update_state,
                 "updateJob": self.update_job,
-                "uploadNote": collect.upload_note(self.sender.failed, time.time(),
-                                                  self.config["autoUpload"] and not self.config["paused"]),
+                "uploadNote": collect.upload_note(self.sender.failed, time.time(), auto),
                 "startMode": self.start_mode(), "tray": bool(self.has_tray())}
 
     def handle(self, method: str, path: str, body: dict):
@@ -208,6 +290,17 @@ class App:
             for k in ("autoUpload", "paused", "autoUpdate"):
                 if isinstance(body.get(k), bool):
                     changes[k] = body[k]
+            if body.get("sendEvery") in SEND_EVERY:
+                changes["sendEvery"] = body["sendEvery"]
+            if "sendEarlyAt" in body:  # (a number; blank, None or 0: off)
+                v = body["sendEarlyAt"]
+                if v in ("", None):
+                    v = 0
+                if isinstance(v, str) and v.strip().isdigit():
+                    v = int(v.strip())
+                if isinstance(v, bool) or not isinstance(v, int) or not 0 <= v <= SEND_EARLY_MAX:
+                    return {"error": f"Records waiting: a whole number from 0 (off) to {SEND_EARLY_MAX}."}
+                changes["sendEarlyAt"] = v
             if isinstance(body.get("credit"), str):
                 credit = body["credit"].strip()[:24]
                 if credit and not re.fullmatch(r"[\w .'-]+", credit):
@@ -235,9 +328,9 @@ class App:
                 self.show_window()
                 return {"ok": True}
             return {"ok": False}
-        if path == "/api/send":  # (Send Now: one batch, whatever the switch)
+        if path == "/api/send":  # (Send Now: whatever the switch and "Send at most every"; the site's limits still hold)
             self.refresh()
-            entry = self.upload()
+            entry = self.send() if any(self.waiting()) else None
             return {"entry": entry, **self.state()}
         if path == "/api/delete" and isinstance(body.get("id"), str):
             return {"result": self.sender.delete(body["id"]), **self.state()}

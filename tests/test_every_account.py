@@ -51,6 +51,7 @@ def game(tmp_path):
 
 def app_for(tmp_path, g, posts):
     app = server.App(Config(tmp_path / "app"), game_override=str(g))
+    app.config.update(sendEvery="now")  # (each tick sends, as before 0.1.13: these check what goes, not when)
     app.known_games = lambda: [g]
     n = iter(range(1, 1000))
 

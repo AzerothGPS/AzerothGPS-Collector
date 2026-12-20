@@ -23,6 +23,10 @@ DEFAULTS = {
     "trayNoted": False,
     "closeToTray": True,
     "startDefaulted": False,  # set once "Start the app" got its default (When WoW Forever starts): startup.py
+    # 0.1.13: "Send at most every": "now" (Right away, as before), "15m", "1h" or "exit" (When I close the game);
+    # and "or sooner when this many records are waiting" (0: off). A config without them gets these (server.py).
+    "sendEvery": "15m",
+    "sendEarlyAt": 300,
 }
 
 
